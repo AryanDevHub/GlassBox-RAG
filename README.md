@@ -10,8 +10,8 @@
 
 ```mermaid
 flowchart LR
-    U["User / Reviewer"] -->|Paste Text or .txt/.md| ING["POST /api/ingest"]
-    ING -->|Recursive Chunker ~1000 tok / 15% overlap| EMB1["Gemini text-embedding-004 (768d)"]
+    U["User / Reviewer"] -->|Text, .pdf/.docx/.csv/.json/.txt/.md, or Images| ING["POST /api/ingest"]
+    ING -->|unpdf / mammoth / Gemini Vision OCR -> Chunker| EMB1["Gemini text-embedding-004 (768d)"]
     EMB1 -->|Batch Upsert + Metadata| PC[("Pinecone Vector Index (Cosine, 768d)")]
 
     U -->|Query + Session Namespace| QRY["POST /api/query"]
@@ -31,6 +31,7 @@ flowchart LR
 
 All API keys are strictly confined to Next.js Route Handlers (`/app/api/ingest` and `/app/api/query`) for zero-cold-start serverless deployment on Vercel:
 
+- **Multimodal Extraction**: `.pdf` via `unpdf`, `.docx` via `mammoth`, `.csv`/`.json`/`.txt`/`.md` UTF-8 decoders, and image OCR/table extraction (`.png`, `.jpg`, `.jpeg`, `.webp`) via Gemini Vision (`gemini-2.5-flash` / `gemini-3.5-flash-lite`)
 - **Embeddings**: Google Gemini `text-embedding-004` via `@google/generative-ai` (`outputDimensionality: 768`)
 - **Vector Store**: Pinecone Serverless via `@pinecone-database/pinecone` with per-session **namespace isolation**
 - **Reranker**: Cohere `rerank-v3.5` via REST (`https://api.cohere.com/v2/rerank`)
@@ -52,10 +53,11 @@ Create a Pinecone index matching these exact specifications before running local
 
 ---
 
-## Chunking & Reranker Parameters
+## Ingestion, Chunking & Reranker Parameters
 
 | Parameter | Value | Rationale |
 |---|---|---|
+| **Supported Inputs** | Text, `.pdf` (`unpdf`), `.docx` (`mammoth`), `.csv`, `.json`, `.txt`, `.md`, Images (`.png`, `.jpg`, `.jpeg`, `.webp` via Gemini Vision) | Single-endpoint multimodal ingestion with zero extra API keys |
 | **Target Chunk Size** | `~1,000 tokens` (`3,800 chars`) | Balances semantic completeness with focused embedding density |
 | **Chunk Overlap** | `15%` (`570 chars`) | Prevents boundary information loss across adjacent paragraphs |
 | **Chunk Metadata** | `{ source, title, section, sections, position, chunkIndex, text }` | Tracks both the primary heading and all section headings inside each chunk for accurate retrieval & scroll-to-citation |

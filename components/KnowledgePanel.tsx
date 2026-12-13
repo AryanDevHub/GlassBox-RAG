@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { BookOpen, CheckCircle2, Database, FileText, Upload } from "lucide-react";
+import { BookOpen, CheckCircle2, Database, FileText, Upload, X } from "lucide-react";
 import { SAMPLE_DOC_SOURCE, SAMPLE_DOC_TEXT, SAMPLE_DOC_TITLE } from "@/lib/sample-doc";
 import type { IndexedChunk, RerankedChunk } from "@/lib/types";
 import { PipelineStepper } from "./PipelineStepper";
@@ -20,7 +20,35 @@ interface KnowledgePanelProps {
   }) => void;
 }
 
-const INGEST_STEPS = ["Chunk", "Embed (768d)", "Upsert", "Ready"] as const;
+const INGEST_STEPS = ["Extract & Chunk", "Embed (768d)", "Upsert", "Ready"] as const;
+
+const ACCEPTED_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+] as const;
+
+const TEXT_PREVIEW_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json"]);
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+function getExtension(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return dot >= 0 ? filename.slice(dot).toLowerCase() : "";
+}
+
+function getFormatBadge(filename: string): string {
+  const ext = getExtension(filename);
+  if (IMAGE_EXTENSIONS.has(ext)) return "IMG";
+  if (!ext) return "FILE";
+  return ext.slice(1).toUpperCase();
+}
 
 export function KnowledgePanel({
   namespace,
@@ -33,6 +61,7 @@ export function KnowledgePanel({
   const [title, setTitle] = useState(SAMPLE_DOC_TITLE);
   const [source, setSource] = useState(SAMPLE_DOC_SOURCE);
   const [text, setText] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isIndexing, setIsIndexing] = useState(false);
   const [ingestStep, setIngestStep] = useState(0);
@@ -61,8 +90,8 @@ export function KnowledgePanel({
   useEffect(() => {
     if (!isIndexing) return;
     setIngestStep(0);
-    const t1 = setTimeout(() => setIngestStep(1), 250);
-    const t2 = setTimeout(() => setIngestStep(2), 1400);
+    const t1 = setTimeout(() => setIngestStep(1), 400);
+    const t2 = setTimeout(() => setIngestStep(2), 1800);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -70,6 +99,7 @@ export function KnowledgePanel({
   }, [isIndexing]);
 
   const handleLoadSample = () => {
+    setSelectedFile(null);
     setTitle(SAMPLE_DOC_TITLE);
     setSource(SAMPLE_DOC_SOURCE);
     setText(SAMPLE_DOC_TEXT);
@@ -77,16 +107,25 @@ export function KnowledgePanel({
   };
 
   const handleFile = async (file: File) => {
-    const lower = file.name.toLowerCase();
-    if (!lower.endsWith(".txt") && !lower.endsWith(".md")) {
-      setError("Only .txt and .md files are supported.");
+    const ext = getExtension(file.name);
+    if (!ACCEPTED_EXTENSIONS.includes(ext as (typeof ACCEPTED_EXTENSIONS)[number])) {
+      setError(
+        "Unsupported file type. Upload .pdf, .docx, .csv, .json, .txt, .md, .png, .jpg, .jpeg, or .webp."
+      );
       return;
     }
-    const content = await file.text();
+
+    setSelectedFile(file);
     setSource(file.name);
-    setTitle(file.name.replace(/\.(txt|md)$/i, ""));
-    setText(content);
+    setTitle(file.name.replace(/\.[^.]+$/, ""));
     setError(null);
+
+    if (TEXT_PREVIEW_EXTENSIONS.has(ext)) {
+      const content = await file.text();
+      setText(content);
+    } else {
+      setText("");
+    }
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -98,9 +137,18 @@ export function KnowledgePanel({
     }
   };
 
+  const clearSelectedFile = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
   const handleIndex = async () => {
-    if (!text.trim()) {
-      setError("Please paste text, upload a .txt/.md file, or load the sample document.");
+    if (!selectedFile && !text.trim()) {
+      setError(
+        "Please paste text, upload a supported file (.pdf, .docx, .csv, .json, .txt, .md, or image), or load the sample document."
+      );
       return;
     }
 
@@ -108,16 +156,29 @@ export function KnowledgePanel({
     setError(null);
 
     try {
-      const res = await fetch("/api/ingest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          title: title.trim() || "Untitled Document",
-          source: source.trim() || "pasted-text.txt",
-          namespace,
-        }),
-      });
+      let res: Response;
+
+      if (selectedFile) {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+        formData.append("title", title.trim() || selectedFile.name.replace(/\.[^.]+$/, ""));
+        formData.append("namespace", namespace);
+        res = await fetch("/api/ingest", {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        res = await fetch("/api/ingest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            title: title.trim() || "Untitled Document",
+            source: source.trim() || "pasted-text.txt",
+            namespace,
+          }),
+        });
+      }
 
       const data = await res.json();
       if (!res.ok) {
@@ -141,6 +202,15 @@ export function KnowledgePanel({
       setIsIndexing(false);
     }
   };
+
+  const selectedExt = selectedFile ? getExtension(selectedFile.name) : "";
+  const indexingLabel = isIndexing
+    ? IMAGE_EXTENSIONS.has(selectedExt)
+      ? "Extracting Image Text & Indexing..."
+      : selectedExt === ".pdf" || selectedExt === ".docx"
+      ? "Extracting Document & Indexing..."
+      : "Indexing..."
+    : "Index Document";
 
   return (
     <section className="flex flex-col overflow-hidden rounded-xl border border-[#1F1F23] bg-[#0C0C0E]">
@@ -181,7 +251,7 @@ export function KnowledgePanel({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md"
+            accept={ACCEPTED_EXTENSIONS.join(",")}
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -195,9 +265,33 @@ export function KnowledgePanel({
             className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#1F1F23] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-[#A1A1AA] transition-colors duration-150 hover:border-[#2E2E34] hover:bg-[#121215] hover:text-[#FAFAFA]"
           >
             <Upload className="h-3.5 w-3.5" />
-            .txt / .md
+            Upload File
           </motion.button>
         </div>
+
+        {selectedFile && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-[#2E2E34] bg-[#09090B] px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#F59E0B]">
+                {getFormatBadge(selectedFile.name)}
+              </span>
+              <span className="truncate font-mono text-xs text-[#FAFAFA]">
+                {selectedFile.name}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
+                ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={clearSelectedFile}
+              aria-label="Clear selected file"
+              className="rounded p-0.5 text-[#A1A1AA] transition-colors hover:bg-[#121215] hover:text-[#FAFAFA]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div
           onDragOver={(e) => {
@@ -218,14 +312,21 @@ export function KnowledgePanel({
           <textarea
             id="doc-text-input"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (selectedFile) setSelectedFile(null);
+            }}
             rows={6}
-            placeholder="Paste enterprise policy, documentation, or drag & drop a .txt / .md file here..."
+            placeholder={
+              selectedFile && !TEXT_PREVIEW_EXTENSIONS.has(selectedExt)
+                ? `Ready to extract text from ${selectedFile.name} on Index Document...`
+                : "Paste text or drag & drop .pdf, .docx, .csv, .json, .txt, .md, or images (.png/.jpg/.webp)..."
+            }
             className="w-full resize-y rounded-md bg-transparent p-3 font-mono text-xs leading-relaxed text-[#FAFAFA] placeholder-[#A1A1AA]/50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#F59E0B]"
           />
           {isDragging && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-[#09090B]/90 text-xs font-medium text-[#F59E0B]">
-              Drop .txt or .md file to load
+              Drop document or image (.pdf, .docx, .csv, .json, .txt, .md, .png, .jpg, .webp)
             </div>
           )}
         </div>
@@ -244,11 +345,11 @@ export function KnowledgePanel({
             type="button"
             whileTap={{ scale: 0.98 }}
             onClick={() => void handleIndex()}
-            disabled={isIndexing || !text.trim()}
+            disabled={isIndexing || (!selectedFile && !text.trim())}
             className="inline-flex items-center gap-2 rounded-md border border-[#F59E0B] bg-[#F59E0B] px-3.5 py-1.5 text-xs font-semibold text-[#09090B] transition-colors duration-150 hover:bg-[#F59E0B]/90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Database className="h-3.5 w-3.5" />
-            {isIndexing ? "Indexing..." : "Index Document"}
+            {indexingLabel}
           </motion.button>
 
           {ingestStats && !isIndexing && (
@@ -282,8 +383,8 @@ export function KnowledgePanel({
               No chunks indexed yet
             </p>
             <p className="mt-1 max-w-[260px] text-[11px] text-[#A1A1AA]/60">
-              Load the sample document and index it to inspect chunk boundaries and
-              section metadata.
+              Load the sample document or upload a PDF, DOCX, CSV, JSON, Markdown,
+              or image file to inspect chunks.
             </p>
           </div>
         ) : (
