@@ -8,7 +8,6 @@ import type { IndexedChunk, RerankedChunk } from "@/lib/types";
 import { PipelineStepper } from "./PipelineStepper";
 
 interface KnowledgePanelProps {
-  namespace: string;
   chunks: IndexedChunk[];
   topChunks: RerankedChunk[];
   highlightedChunkIndex: number | null;
@@ -37,6 +36,11 @@ const ACCEPTED_EXTENSIONS = [
 
 const TEXT_PREVIEW_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json"]);
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const CLIENT_DOC_EXTENSIONS = new Set([".pdf", ".docx"]);
+
+const MAX_CLIENT_DOC_BYTES = 10 * 1024 * 1024; // 10 MB client-side PDF/DOCX limit
+const MAX_SERVER_FILE_BYTES = 4 * 1024 * 1024; // 4 MB Vercel serverless body limit
+const MAX_TEXT_CHARS = 80_000;
 
 function getExtension(filename: string): string {
   const dot = filename.lastIndexOf(".");
@@ -50,8 +54,45 @@ function getFormatBadge(filename: string): string {
   return ext.slice(1).toUpperCase();
 }
 
+/**
+ * Extracts text from a PDF directly in the browser using pdfjs-dist so
+ * 5-10 MB PDFs never hit Vercel's 4.5 MB serverless body size limit.
+ */
+async function extractPdfTextInBrowser(file: File): Promise<string> {
+  const pdfjsLib = await import("pdfjs-dist");
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const pdf = await loadingTask.promise;
+
+  const pageTexts: string[] = [];
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
+    const strings = content.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .filter(Boolean);
+    if (strings.length > 0) {
+      pageTexts.push(strings.join(" "));
+    }
+  }
+
+  return pageTexts.join("\n\n").trim();
+}
+
+/**
+ * Extracts raw text from a DOCX file directly in the browser using mammoth
+ * so 5-10 MB DOCX files avoid Vercel's 4.5 MB serverless body size limit.
+ */
+async function extractDocxTextInBrowser(file: File): Promise<string> {
+  const mammoth = await import("mammoth");
+  const arrayBuffer = await file.arrayBuffer();
+  const result = await mammoth.extractRawText({ arrayBuffer });
+  return result.value.trim();
+}
+
 export function KnowledgePanel({
-  namespace,
   chunks,
   topChunks,
   highlightedChunkIndex,
@@ -64,7 +105,6 @@ export function KnowledgePanel({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isIndexing, setIsIndexing] = useState(false);
-  const [ingestStep, setIngestStep] = useState(0);
   const [ingestStats, setIngestStats] = useState<{
     chunkCount: number;
     latencyMs: number;
@@ -87,17 +127,6 @@ export function KnowledgePanel({
     }
   }, [highlightedChunkIndex, highlightPulseKey]);
 
-  useEffect(() => {
-    if (!isIndexing) return;
-    setIngestStep(0);
-    const t1 = setTimeout(() => setIngestStep(1), 400);
-    const t2 = setTimeout(() => setIngestStep(2), 1800);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [isIndexing]);
-
   const handleLoadSample = () => {
     setSelectedFile(null);
     setTitle(SAMPLE_DOC_TITLE);
@@ -112,6 +141,16 @@ export function KnowledgePanel({
       setError(
         "Unsupported file type. Upload .pdf, .docx, .csv, .json, .txt, .md, .png, .jpg, .jpeg, or .webp."
       );
+      return;
+    }
+
+    if (CLIENT_DOC_EXTENSIONS.has(ext) && file.size > MAX_CLIENT_DOC_BYTES) {
+      setError(`${ext.toUpperCase()} exceeds the 10 MB client-side parsing limit.`);
+      return;
+    }
+
+    if (!CLIENT_DOC_EXTENSIONS.has(ext) && file.size > MAX_SERVER_FILE_BYTES) {
+      setError("Text, CSV, JSON, and image files must be 4 MB or smaller for serverless upload.");
       return;
     }
 
@@ -157,17 +196,54 @@ export function KnowledgePanel({
 
     try {
       let res: Response;
+      const ext = selectedFile ? getExtension(selectedFile.name) : "";
 
-      if (selectedFile) {
+      if (selectedFile && CLIENT_DOC_EXTENSIONS.has(ext)) {
+        // Client-side PDF/DOCX extraction so large 5-10 MB files avoid Vercel's 4.5 MB body limit
+        const extractedText =
+          ext === ".pdf"
+            ? await extractPdfTextInBrowser(selectedFile)
+            : await extractDocxTextInBrowser(selectedFile);
+
+        if (!extractedText) {
+          throw new Error(
+            ext === ".pdf"
+              ? "No readable text could be extracted from this PDF. It may be scanned-only or encrypted."
+              : "No readable text could be extracted from this DOCX document."
+          );
+        }
+        if (extractedText.length > MAX_TEXT_CHARS) {
+          throw new Error(
+            `Extracted document text (${extractedText.length.toLocaleString()} chars) exceeds the ${MAX_TEXT_CHARS.toLocaleString()} character limit.`
+          );
+        }
+
+        res = await fetch("/api/ingest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: extractedText,
+            title: title.trim() || selectedFile.name.replace(/\.[^.]+$/, ""),
+            source: selectedFile.name,
+          }),
+        });
+      } else if (selectedFile) {
         const formData = new FormData();
         formData.append("file", selectedFile);
-        formData.append("title", title.trim() || selectedFile.name.replace(/\.[^.]+$/, ""));
-        formData.append("namespace", namespace);
+        formData.append(
+          "title",
+          title.trim() || selectedFile.name.replace(/\.[^.]+$/, "")
+        );
         res = await fetch("/api/ingest", {
           method: "POST",
           body: formData,
         });
       } else {
+        if (text.length > MAX_TEXT_CHARS) {
+          throw new Error(
+            `Document text (${text.length.toLocaleString()} chars) exceeds the ${MAX_TEXT_CHARS.toLocaleString()} character limit.`
+          );
+        }
         res = await fetch("/api/ingest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -175,7 +251,6 @@ export function KnowledgePanel({
             text,
             title: title.trim() || "Untitled Document",
             source: source.trim() || "pasted-text.txt",
-            namespace,
           }),
         });
       }
@@ -185,7 +260,6 @@ export function KnowledgePanel({
         throw new Error(data.error || "Failed to index document.");
       }
 
-      setIngestStep(3);
       setIngestStats({
         chunkCount: data.chunkCount,
         latencyMs: data.latencyMs,
@@ -207,8 +281,10 @@ export function KnowledgePanel({
   const indexingLabel = isIndexing
     ? IMAGE_EXTENSIONS.has(selectedExt)
       ? "Extracting Image Text & Indexing..."
-      : selectedExt === ".pdf" || selectedExt === ".docx"
-      ? "Extracting Document & Indexing..."
+      : selectedExt === ".pdf"
+      ? "Parsing PDF & Indexing..."
+      : selectedExt === ".docx"
+      ? "Extracting DOCX & Indexing..."
       : "Indexing..."
     : "Index Document";
 
@@ -320,13 +396,13 @@ export function KnowledgePanel({
             placeholder={
               selectedFile && !TEXT_PREVIEW_EXTENSIONS.has(selectedExt)
                 ? `Ready to extract text from ${selectedFile.name} on Index Document...`
-                : "Paste text or drag & drop .pdf, .docx, .csv, .json, .txt, .md, or images (.png/.jpg/.webp)..."
+                : "Paste text or drag & drop .pdf / .docx (up to 10 MB), .csv, .json, .txt, .md, or images..."
             }
             className="w-full resize-y rounded-md bg-transparent p-3 font-mono text-xs leading-relaxed text-[#FAFAFA] placeholder-[#A1A1AA]/50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#F59E0B]"
           />
           {isDragging && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-[#09090B]/90 text-xs font-medium text-[#F59E0B]">
-              Drop document or image (.pdf, .docx, .csv, .json, .txt, .md, .png, .jpg, .webp)
+              Drop document or image (.pdf up to 10 MB, .docx, .csv, .json, .txt, .md, .png, .jpg, .webp)
             </div>
           )}
         </div>
@@ -362,7 +438,9 @@ export function KnowledgePanel({
           )}
         </div>
 
-        {isIndexing && <PipelineStepper steps={INGEST_STEPS} activeStep={ingestStep} />}
+        {isIndexing && (
+          <PipelineStepper steps={INGEST_STEPS} statusLabel={indexingLabel} />
+        )}
       </div>
 
       {/* Source Inspector List */}
@@ -371,7 +449,7 @@ export function KnowledgePanel({
           Source Inspector ({chunks.length})
         </span>
         <span className="font-mono text-[10px] tabular-nums text-[#A1A1AA]/70">
-          ~1,000 tok · 15% overlap
+          ~500 tok · 15% overlap
         </span>
       </div>
 
@@ -383,8 +461,8 @@ export function KnowledgePanel({
               No chunks indexed yet
             </p>
             <p className="mt-1 max-w-[260px] text-[11px] text-[#A1A1AA]/60">
-              Load the sample document or upload a PDF, DOCX, CSV, JSON, Markdown,
-              or image file to inspect chunks.
+              Load the sample document or upload a PDF/DOCX (up to 10 MB), CSV,
+              JSON, Markdown, or image file to inspect chunks.
             </p>
           </div>
         ) : (

@@ -18,7 +18,6 @@ import { PipelineStepper } from "./PipelineStepper";
 import { RerankDrawer } from "./RerankDrawer";
 
 interface QueryPanelProps {
-  namespace: string;
   hasIndexedChunks: boolean;
   queryResult: QueryResponse | null;
   onQueryResult: (result: QueryResponse) => void;
@@ -34,7 +33,6 @@ const QUERY_STEPS = [
 ] as const;
 
 export function QueryPanel({
-  namespace,
   hasIndexedChunks,
   queryResult,
   onQueryResult,
@@ -43,7 +41,6 @@ export function QueryPanel({
 }: QueryPanelProps) {
   const [query, setQuery] = useState("");
   const [isQuerying, setIsQuerying] = useState(false);
-  const [activeStep, setActiveStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -69,20 +66,6 @@ export function QueryPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Advance stepper stages smoothly while waiting on /api/query
-  useEffect(() => {
-    if (!isQuerying) return;
-    setActiveStep(0);
-    const t1 = setTimeout(() => setActiveStep(1), 650);
-    const t2 = setTimeout(() => setActiveStep(2), 1800);
-    const t3 = setTimeout(() => setActiveStep(3), 2900);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-    };
-  }, [isQuerying]);
-
   const runQuery = async (textToRun: string) => {
     const trimmed = textToRun.trim();
     if (!trimmed) return;
@@ -95,7 +78,7 @@ export function QueryPanel({
       const res = await fetch("/api/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: trimmed, namespace }),
+        body: JSON.stringify({ query: trimmed }),
       });
 
       const data = await res.json();
@@ -210,17 +193,17 @@ export function QueryPanel({
             <p className="mt-1 max-w-sm text-[11px] text-[#A1A1AA]/60">
               Press <span className="font-mono text-[#FAFAFA]">/</span> to focus
               and inspect Pinecone Top-10 cosine retrieval, Cohere v3.5 Top-3
-              reranking, inline citations, and per-stage latency.
+              reranking, claim verification, and per-stage latency.
             </p>
           </div>
         )}
 
         {isQuerying && (
-          <div className="space-y-3 py-6">
-            <PipelineStepper steps={QUERY_STEPS} activeStep={activeStep} />
-            <p className="text-center font-mono text-[11px] text-[#A1A1AA]">
-              Executing server-side retrieval, Cohere v3.5 rerank, and grounded synthesis...
-            </p>
+          <div className="py-6">
+            <PipelineStepper
+              steps={QUERY_STEPS}
+              statusLabel="Running retrieval, reranking, and grounded synthesis..."
+            />
           </div>
         )}
 
@@ -254,6 +237,7 @@ export function QueryPanel({
               <div className="rounded-xl border border-[#1F1F23] bg-[#09090B] p-4">
                 <AnswerRenderer
                   markdown={queryResult.answer}
+                  claims={queryResult.claims}
                   onCitationClick={onCitationClick}
                   availableCitations={availableCitations}
                 />
@@ -302,7 +286,7 @@ export function QueryPanel({
                 <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                    Est. Cost
+                    Est. Query Cost (LLM + Rerank)
                   </div>
                   <div className="font-mono text-xs font-semibold tabular-nums text-[#FAFAFA]">
                     ${queryResult.telemetry.estimatedCostUsd.toFixed(5)}

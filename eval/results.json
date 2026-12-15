@@ -1,67 +1,9 @@
 {
-  "timestamp": "2026-12-13T11:40:23.028Z",
-  "namespace": "eval-gold-set",
+  "timestamp": "2026-12-14T04:55:46.691Z",
+  "namespace": "ns_eval-gold-set",
   "ingest": {
-    "ok": true,
-    "namespace": "eval-gold-set",
-    "title": "AetherCloud Enterprise Security & SLA Policy (v3.2)",
-    "source": "aethercloud-security-sla-v3.2.md",
-    "chunkCount": 3,
-    "latencyMs": 15737,
-    "chunks": [
-      {
-        "id": "chunk-0",
-        "source": "aethercloud-security-sla-v3.2.md",
-        "title": "AetherCloud Enterprise Security & SLA Policy (v3.2)",
-        "section": "AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)",
-        "sections": [
-          "AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)",
-          "Document Overview",
-          "1. Service Level Agreement (SLA) & Availability Commitments",
-          "2. Incident Response & Support Tiers",
-          "3. Data Encryption & Key Management"
-        ],
-        "position": "0%–43%",
-        "chunkIndex": 0,
-        "text": "# AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)\n\nEffective Date: January 15, 2026 | Document Classification: Customer-Facing Enterprise Standard\n\n## 1. Service Level Agreement (SLA) & Availability Commitments\nAetherCloud guarantees a Monthly Uptime Percentage of **99.99%** for all Production Enterprise tier workspaces, API gateways, and managed vector-routing endpoints. Scheduled maintenance windows are announced at least 7 calendar days in advance via the Enterprise Status Portal and are excluded from downtime calculations provided they occur between 02:00 and 05:00 UTC on Sundays and do not exceed 60 minutes per quarter.\n\nIf AetherCloud fails to meet the 99.99% Monthly Uptime Percentage commitment in any billing month, eligible Enterprise customers may claim Service Credits according to the following schedule:\n- **99.90% to 99.989%**: 10% of monthly recurring platform fees.\n- **99.00% to 99.899%**: 25% of monthly recurring platform fees.\n- **Below 99.00%**: 50% of monthly recurring platform fees.\n\nService Credit claims must be submitted in writing via the Enterprise Support Portal within **30 calendar days** following the end of the affected billing month. Total Service Credits issued in any single billing period are capped at 50% of the customer's monthly recurring fee and serve as the sole and exclusive remedy for service unavailability.\n\n## 2. Incident Response & Support Tiers\nAetherCloud operates a 24/7/365 Follow-the-Sun Site Reliability Engineering (SRE) and Security Operations Center (SOC) staffed across San Francisco, Dublin, and Singapore. Incidents are classified into four severity levels with guaranteed initial response and status cadence targets:\n- **Severity 1 (P1 - Critical Production Outage or Active Security Breach)**: Initial human engineer response within **15 minutes**, with continuous updates every 30 minutes until mitigation.\n- **Severity 2 (P2 - Severe Degradation / Major Feature Unavailable)**: Initial response within **1 hour**, with updates every 2 hours.\n- **Severity 3 (P3 - Minor Functional Impact / Non-Critical Bug)**: Initial response within **4 business hours**.\n- **Severity 4 (P4 - General Guidance / Feature Request)**: Initial response within **1 business day**.\n\nEvery P1 incident triggers a mandatory Blameless Post-Incident Review (PIR) delivered to affected Enterprise accounts within **5 business days** of resolution, detailing root cause, timeline, and preventative remediation controls.\n\n## 3. Data Encryption & Key Management\nAll customer data is encrypted both in transit and at rest using FIPS 140-3 validated cryptographic modules:\n- **In Transit**: All external and inter-service API traffic enforces **TLS 1.3** with Perfect Forward Secrecy (ECDHE) and HSTS preloading. Legacy TLS 1.0, 1.1, and 1.2 cipher suites are disabled at the edge load balancer.\n- **At Rest**: Persistent block storage, object stores, backup snapshots, and vector index shards are encrypted using **AES-256-GCM**.\n- **Customer-Managed Keys (CMK / BYOK)**: Enterprise Plus accounts may enable Customer-Managed Keys backed by AWS KMS or GCP Cloud KMS with automated 90-day key rotation. Revoking a CMK immediately halts plaintext decryption across all active inference and storage nodes within 60 seconds.",
-        "charCount": 3281,
-        "approxTokens": 864
-      },
-      {
-        "id": "chunk-1",
-        "source": "aethercloud-security-sla-v3.2.md",
-        "title": "AetherCloud Enterprise Security & SLA Policy (v3.2)",
-        "section": "3. Data Encryption & Key Management",
-        "sections": [
-          "3. Data Encryption & Key Management",
-          "4. Access Control, Identity & Zero-Trust Architecture",
-          "5. Business Continuity, Backups & Disaster Recovery",
-          "6. Compliance, Certifications & Privacy"
-        ],
-        "position": "32%–77%",
-        "chunkIndex": 1,
-        "text": "## 3. Data Encryption & Key Management\nAll customer data is encrypted both in transit and at rest using FIPS 140-3 validated cryptographic modules:\n- **In Transit**: All external and inter-service API traffic enforces **TLS 1.3** with Perfect Forward Secrecy (ECDHE) and HSTS preloading. Legacy TLS 1.0, 1.1, and 1.2 cipher suites are disabled at the edge load balancer.\n- **At Rest**: Persistent block storage, object stores, backup snapshots, and vector index shards are encrypted using **AES-256-GCM**.\n- **Customer-Managed Keys (CMK / BYOK)**: Enterprise Plus accounts may enable Customer-Managed Keys backed by AWS KMS or GCP Cloud KMS with automated 90-day key rotation. Revoking a CMK immediately halts plaintext decryption across all active inference and storage nodes within 60 seconds.\n\n## 4. Access Control, Identity & Zero-Trust Architecture\nAetherCloud enforces strict Role-Based Access Control (RBAC) and Zero-Trust network segmentation across all production environments:\n- **Enterprise SSO & Provisioning**: SAML 2.0 and OIDC Single Sign-On (Okta, Microsoft Entra ID, Ping Identity) with SCIM 2.0 automated user provisioning and deprovisioning.\n- **Multi-Factor Authentication (MFA)**: Hardware-backed FIDO2/WebAuthn MFA is mandatory for all AetherCloud internal engineers accessing production jump hosts.\n- **Production Access**: Engineers have zero standing privileges in customer data planes. Just-In-Time (JIT) ephemeral credentials expire automatically after **2 hours** and require peer approval plus ticket linkage.\n\n- **Audit Logging**: Immutable, cryptographically signed audit logs (covering authentication events, RBAC changes, API key creation, and data exports) are retained for **365 days** and can be streamed in real time to customer SIEMs (Splunk, Datadog, Sentinel) via OpenTelemetry or AWS S3.\n\n## 5. Business Continuity, Backups & Disaster Recovery\nAetherCloud maintains active-active multi-availability-zone (Multi-AZ) deployments in each primary region (US-East, EU-Central, AP-Southeast) with automated cross-region encrypted replication:\n- **Recovery Time Objective (RTO)**: **2 hours** for full regional failover of core control-plane and data-plane services.\n- **Recovery Point Objective (RPO)**: **15 minutes** via continuous write-ahead log (WAL) streaming and incremental snapshots.\n- **Backup Retention**: Automated daily snapshots are retained for **35 days** in an air-gapped, immutable object vault protected by Object Lock (WORM).\n- **DR Testing**: Full regional failover drills are executed semi-annually, with summary attestation reports made available to Enterprise customers under NDA.\n\n## 6. Compliance, Certifications & Privacy\nAetherCloud undergoes independent third-party audits and maintains the following compliance attestations:\n- **SOC 2 Type II** (Security, Availability, and Confidentiality Trust Services Criteria), audited annually with zero open material exceptions.\n- **ISO/IEC 27001:2022** and **ISO/IEC 27701** (Privacy Information Management).\n- **GDPR & CCPA**: Standard Contractual Clauses (SCCs) and Data Processing Addendums (DPAs) are incorporated by default. Customer data is never used to train foundation models or shared with third-party sub-processors for advertising.\n- **HIPAA**: Business Associate Agreements (BAAs) are available for Enterprise Healthcare workloads deployed in dedicated US-HIPAA isolated clusters.",
-        "charCount": 3399,
-        "approxTokens": 895
-      },
-      {
-        "id": "chunk-2",
-        "source": "aethercloud-security-sla-v3.2.md",
-        "title": "AetherCloud Enterprise Security & SLA Policy (v3.2)",
-        "section": "6. Compliance, Certifications & Privacy",
-        "sections": [
-          "6. Compliance, Certifications & Privacy",
-          "7. Security Incident & Breach Notification",
-          "8. Vulnerability Management & Penetration Testing",
-          "9. Data Retention, Residency & Offboarding"
-        ],
-        "position": "67%–100%",
-        "chunkIndex": 2,
-        "text": "## 6. Compliance, Certifications & Privacy\nAetherCloud undergoes independent third-party audits and maintains the following compliance attestations:\n- **SOC 2 Type II** (Security, Availability, and Confidentiality Trust Services Criteria), audited annually with zero open material exceptions.\n- **ISO/IEC 27001:2022** and **ISO/IEC 27701** (Privacy Information Management).\n- **GDPR & CCPA**: Standard Contractual Clauses (SCCs) and Data Processing Addendums (DPAs) are incorporated by default. Customer data is never used to train foundation models or shared with third-party sub-processors for advertising.\n- **HIPAA**: Business Associate Agreements (BAAs) are available for Enterprise Healthcare workloads deployed in dedicated US-HIPAA isolated clusters.\n\n## 7. Security Incident & Breach Notification\nIn the event of a confirmed Security Incident affecting unencrypted or unauthorizedly accessed Customer Data, AetherCloud will notify designated Customer Security Contacts without undue delay and no later than **48 hours** after confirmation (strictly ahead of the 72-hour GDPR supervisory notification window). Initial notifications include affected resource identifiers, preliminary scope, containment actions taken, and a dedicated Incident Commander contact channel.\n\n## 8. Vulnerability Management & Penetration Testing\nAetherCloud conducts continuous automated static (SAST), dynamic (DAST), and software composition analysis (SCA) scanning on every pull request, alongside daily container image vulnerability scans:\n- **Critical CVEs (CVSS >= 9.0)**: Patched and deployed within **24 hours**.\n- **High CVEs (CVSS 7.0–8.9)**: Patched within **7 calendar days**.\n- **Medium CVEs (CVSS 4.0–6.9)**: Patched within **30 calendar days**.\nIndependent CREST-accredited third-party penetration tests are performed every **6 months**, and executive summary letters are downloadable from the AetherCloud Trust Center.\n\n## 9. Data Retention, Residency & Offboarding\nCustomers select their primary data residency region (United States, European Union, or Singapore) at workspace creation; cross-border data transfers outside the selected region are blocked at the routing layer unless explicitly enabled by an Organization Owner. Upon contract termination or written deletion request, AetherCloud permanently purges all primary customer records and vector embeddings within **30 calendar days**, and purges encrypted backup snapshots on their natural 35-day immutable lifecycle, providing a formal Certificate of Data Destruction upon request.",
-        "charCount": 2543,
-        "approxTokens": 670
-      }
-    ]
+    "chunkCount": 11,
+    "latencyMs": 13457
   },
   "cases": [
     {
@@ -69,70 +11,104 @@
       "question": "What is the monthly uptime SLA, and how are service credits calculated and claimed?",
       "shouldAbstain": false,
       "abstained": false,
-      "topScore": 0.7813,
-      "topSection": "AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)",
-      "precisionAt3": 0.3333333333333333,
-      "recallAt3": 1,
+      "topScore": 0.6957,
+      "topSection": "1. Service Level Agreement (SLA) & Availability Commitments",
+      "denseTop3Precision": 0.3333333333333333,
+      "denseTop3Recall": 1,
+      "rerankTop3Precision": 0.3333333333333333,
+      "rerankTop3Recall": 1,
       "keywordHits": "3/3",
+      "claimsCount": 5,
       "status": "PASS",
-      "latencyMs": 8719
+      "latencyMs": 24801
     },
     {
       "id": "Q2",
       "question": "What encryption standards are used in transit and at rest, and how does BYOK/CMK revocation work?",
       "shouldAbstain": false,
       "abstained": false,
-      "topScore": 0.8591,
-      "topSection": "AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)",
-      "precisionAt3": 0.6666666666666666,
-      "recallAt3": 1,
+      "topScore": 0.8597,
+      "topSection": "2. Incident Response & Support Tiers",
+      "denseTop3Precision": 0.3333333333333333,
+      "denseTop3Recall": 1,
+      "rerankTop3Precision": 0.3333333333333333,
+      "rerankTop3Recall": 1,
       "keywordHits": "3/3",
+      "claimsCount": 5,
       "status": "PASS",
-      "latencyMs": 5860
+      "latencyMs": 7875
     },
     {
       "id": "Q3",
       "question": "What are the RTO and RPO targets for disaster recovery, and how long are daily backups retained?",
       "shouldAbstain": false,
       "abstained": false,
-      "topScore": 0.6139,
-      "topSection": "3. Data Encryption & Key Management",
-      "precisionAt3": 0.3333333333333333,
-      "recallAt3": 1,
+      "topScore": 0.7463,
+      "topSection": "4. Access Control, Identity & Zero-Trust Architecture",
+      "denseTop3Precision": 0,
+      "denseTop3Recall": 0,
+      "rerankTop3Precision": 0,
+      "rerankTop3Recall": 0,
       "keywordHits": "3/3",
-      "status": "PASS",
-      "latencyMs": 2805
+      "claimsCount": 3,
+      "status": "CHECK",
+      "latencyMs": 6374
     },
     {
       "id": "Q4",
-      "question": "Within how many hours must AetherCloud notify customers of a confirmed security incident, and how fast are Critical CVEs patched?",
+      "question": "How fast are Critical CVEs patched, and how often are CREST penetration tests performed?",
       "shouldAbstain": false,
       "abstained": false,
-      "topScore": 0.9243,
-      "topSection": "6. Compliance, Certifications & Privacy",
-      "precisionAt3": 0.3333333333333333,
-      "recallAt3": 1,
+      "topScore": 0.8679,
+      "topSection": "8. Vulnerability Management & Penetration Testing",
+      "denseTop3Precision": 0.3333333333333333,
+      "denseTop3Recall": 1,
+      "rerankTop3Precision": 0.3333333333333333,
+      "rerankTop3Recall": 1,
       "keywordHits": "2/2",
+      "claimsCount": 2,
       "status": "PASS",
-      "latencyMs": 5761
+      "latencyMs": 7280
     },
     {
       "id": "Q5",
       "question": "What is AetherCloud's parental leave policy and annual employee wellness stipend?",
       "shouldAbstain": true,
       "abstained": true,
-      "topScore": 0.2075,
-      "topSection": "3. Data Encryption & Key Management",
-      "precisionAt3": null,
-      "recallAt3": null,
+      "topScore": 0.1426,
+      "topSection": "6. Compliance, Certifications & Privacy",
+      "denseTop3Precision": null,
+      "denseTop3Recall": null,
+      "rerankTop3Precision": null,
+      "rerankTop3Recall": null,
       "keywordHits": null,
+      "claimsCount": 0,
       "status": "PASS (Abstained)",
-      "latencyMs": 5991
+      "latencyMs": 4393
+    },
+    {
+      "id": "Q6",
+      "question": "What is AetherCloud's corporate headquarters street address and cafeteria lunch menu?",
+      "shouldAbstain": true,
+      "abstained": true,
+      "topScore": 0.0984,
+      "topSection": "4. Access Control, Identity & Zero-Trust Architecture",
+      "denseTop3Precision": null,
+      "denseTop3Recall": null,
+      "rerankTop3Precision": null,
+      "rerankTop3Recall": null,
+      "keywordHits": null,
+      "claimsCount": 0,
+      "status": "PASS (Abstained)",
+      "latencyMs": 1978
     }
   ],
   "summary": {
-    "meanPrecisionAt3": 41.7,
-    "meanRecallAt3": 100,
-    "abstentionAccuracy": "1/1"
+    "denseMeanPrecisionAt3": 25,
+    "denseMeanRecallAt3": 75,
+    "rerankMeanPrecisionAt3": 25,
+    "rerankMeanRecallAt3": 75,
+    "keywordCoverage": "11/11",
+    "abstentionAccuracy": "2/2"
   }
 }

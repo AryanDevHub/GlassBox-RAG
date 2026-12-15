@@ -14,14 +14,14 @@ flowchart LR
     ING -->|unpdf / mammoth / Gemini Vision OCR -> Chunker| EMB1["Gemini text-embedding-004 (768d)"]
     EMB1 -->|Batch Upsert + Metadata| PC[("Pinecone Vector Index (Cosine, 768d)")]
 
-    U -->|Query + Session Namespace| QRY["POST /api/query"]
+    U["User / Reviewer"] -->|Query + HttpOnly gb_session| QRY["POST /api/query"]
     QRY -->|Embed Query| EMB2["Gemini text-embedding-004 (768d)"]
     EMB2 -->|Top-10 Cosine Search| PC
     PC -->|10 Candidate Chunks| COH["Cohere Rerank API (rerank-v3.5)"]
     COH -->|Top-3 Relevance Scores| GRD{"Top Score >= 0.35?"}
-    GRD -->|No| ABS["Abstained Response (Zero Hallucination)"]
-    GRD -->|Yes| LLM["Gemini 2.5 Flash (Strict [1][2][3] Citations)"]
-    LLM -->|Answer + Telemetry + Rerank Diff| UI["GlassBox Split Inspector UI"]
+    GRD -->|No| ABS["Abstained Response (Insufficient Context)"]
+    GRD -->|Yes| LLM["Gemini 2.5 Flash (JSON Answer + Claims)"]
+    LLM -->|Answer + Claims + Telemetry + Rerank Diff| UI["GlassBox Split Inspector UI"]
     ABS --> UI
 ```
 
@@ -29,13 +29,14 @@ flowchart LR
 
 ## Tech Stack & Server-Side Security
 
-All API keys are strictly confined to Next.js Route Handlers (`/app/api/ingest` and `/app/api/query`) for zero-cold-start serverless deployment on Vercel:
+All API keys are strictly confined to Next.js Route Handlers (`/app/api/ingest` and `/app/api/query`) for serverless deployment on Vercel, with HMAC-SHA256 signed `HttpOnly` session cookies (`gb_session`) isolating each user's Pinecone namespace (`ns_<uuid>`):
 
-- **Multimodal Extraction**: `.pdf` via `unpdf`, `.docx` via `mammoth`, `.csv`/`.json`/`.txt`/`.md` UTF-8 decoders, and image OCR/table extraction (`.png`, `.jpg`, `.jpeg`, `.webp`) via Gemini Vision (`gemini-2.5-flash` / `gemini-3.5-flash-lite`)
+- **Client-Side PDF & DOCX Extraction**: Large `.pdf` (`pdfjs-dist`) and `.docx` (`mammoth.extractRawText`) files up to `10 MB` are parsed in the browser before posting extracted text JSON, staying well under Vercel's `4.5 MB` serverless body limit.
+- **Server-Side Multimodal Extraction**: `.csv`/`.json`/`.txt`/`.md` UTF-8 decoders and image OCR/table extraction (`.png`, `.jpg`, `.jpeg`, `.webp`, max `4 MB`) via Gemini Vision (`gemini-2.5-flash` / `gemini-3.5-flash-lite`)
 - **Embeddings**: Google Gemini `text-embedding-004` via `@google/generative-ai` (`outputDimensionality: 768`)
-- **Vector Store**: Pinecone Serverless via `@pinecone-database/pinecone` with per-session **namespace isolation**
+- **Vector Store**: Pinecone Serverless via `@pinecone-database/pinecone` with server-signed per-session **namespace isolation**
 - **Reranker**: Cohere `rerank-v3.5` via REST (`https://api.cohere.com/v2/rerank`)
-- **Grounded Generation**: Google Gemini `gemini-2.5-flash`
+- **Grounded Generation & Verification**: Google Gemini `gemini-2.5-flash` outputting structured Markdown answers with `[1]`/`[2]`/`[3]` citations and **Claim-Level Verification** (`supported` / `partial` / `unsupported` + verbatim evidence quotes)
 
 ---
 
@@ -49,7 +50,7 @@ Create a Pinecone index matching these exact specifications before running local
 | **Dimensions** | `768` (`text-embedding-004` with `outputDimensionality: 768`) |
 | **Metric** | `cosine` |
 | **Cloud / Region** | Serverless — `AWS us-east-1` |
-| **Isolation** | Per-session `namespace` (`session-<id>`) |
+| **Isolation** | Server-signed `HttpOnly` cookie `gb_session` → `ns_<uuid>` |
 
 ---
 
@@ -57,13 +58,14 @@ Create a Pinecone index matching these exact specifications before running local
 
 | Parameter | Value | Rationale |
 |---|---|---|
-| **Supported Inputs** | Text, `.pdf` (`unpdf`), `.docx` (`mammoth`), `.csv`, `.json`, `.txt`, `.md`, Images (`.png`, `.jpg`, `.jpeg`, `.webp` via Gemini Vision) | Single-endpoint multimodal ingestion with zero extra API keys |
-| **Target Chunk Size** | `~1,000 tokens` (`3,800 chars`) | Balances semantic completeness with focused embedding density |
-| **Chunk Overlap** | `15%` (`570 chars`) | Prevents boundary information loss across adjacent paragraphs |
+| **Supported Inputs** | Text, `.pdf` (`pdfjs-dist` client-side up to 10 MB), `.docx` (`mammoth` client-side up to 10 MB), `.csv`, `.json`, `.txt`, `.md`, Images (`.png`, `.jpg`, `.jpeg`, `.webp` up to 4 MB via Gemini Vision) | Avoids Vercel's 4.5 MB body limit on large PDFs/DOCX with zero extra API keys |
+| **Server Limits** | `4 MB` payload cap · `80,000` char text cap (~40 chunks) | Prevents serverless timeouts during embedding + upsert |
+| **Target Chunk Size** | `~500 tokens` (`2,000 chars`) | Produces granular section-aligned chunks so Top-10 → Top-3 is genuinely selective |
+| **Chunk Overlap** | `15%` (`300 chars`) | Prevents boundary information loss across adjacent paragraphs |
 | **Chunk Metadata** | `{ source, title, section, sections, position, chunkIndex, text }` | Tracks both the primary heading and all section headings inside each chunk for accurate retrieval & scroll-to-citation |
 | **Stage 1 Retrieval** | `Top-10` (Pinecone Cosine) | High-recall candidate pool before cross-encoder scoring |
 | **Stage 2 Reranking** | `Top-3` (`rerank-v3.5`) | Cross-encoder precision filtering with rank-delta visibility |
-| **Abstention Guardrail** | `relevanceScore < 0.35` | Bypasses LLM generation on out-of-scope queries to prevent hallucination |
+| **Abstention Guardrail** | `relevanceScore < 0.35` | Bypasses LLM generation on out-of-scope queries when evidence is insufficient |
 
 ---
 
@@ -112,28 +114,29 @@ npm run eval
 
 ### Gold Set Results Table
 
-Measured live against `http://localhost:3000/api/query` (saved in [eval/results.json](eval/results.json)):
+Measured live against `http://localhost:3000/api/query` across `11` indexed chunks (`~500` tokens / `2,000` chars) using **strict primary-section matching** (saved in [eval/results.json](eval/results.json)):
 
-| ID | Query Focus | Top-1 Reranked Section | Top Score | Precision@3 | Recall@3 | Status | Latency |
+| ID | Query Focus | Top-1 Reranked Section | Top Score | Before Rerank (P@3 / R@3) | After Rerank (P@3 / R@3) | Status | Latency |
 |---|---|---|---|---|---|---|---|
-| `Q1` | Monthly Uptime SLA & Service Credits | `AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)` | `0.7813` | `33%` | `100%` | `PASS (3/3 kw)` | `8719ms` |
-| `Q2` | TLS 1.3, AES-256-GCM & CMK Revocation | `AetherCloud Enterprise Security, Compliance & SLA Policy (v3.2)` | `0.8591` | `67%` | `100%` | `PASS (3/3 kw)` | `5860ms` |
-| `Q3` | DR RTO/RPO & Backup Retention | `3. Data Encryption & Key Management` | `0.6139` | `33%` | `100%` | `PASS (3/3 kw)` | `2805ms` |
-| `Q4` | Breach Notification & Critical CVE SLA | `6. Compliance, Certifications & Privacy` | `0.9243` | `33%` | `100%` | `PASS (2/2 kw)` | `5761ms` |
-| `Q5` | Parental Leave & Wellness Stipend *(Out-of-Scope)* | `Out-of-scope (Abstain)` | `0.2075` | `N/A` | `N/A` | `PASS (Abstained)` | `5991ms` |
+| `Q1` | Monthly Uptime SLA & Service Credits | `1. Service Level Agreement (SLA) & Availability Commitments` | `0.6957` | `33% / 100%` | `33% / 100%` | `PASS (3/3 kw)` | `24801ms` |
+| `Q2` | TLS 1.3, AES-256-GCM & CMK Revocation | `2. Incident Response & Support Tiers` | `0.8597` | `33% / 100%` | `33% / 100%` | `PASS (3/3 kw)` | `7875ms` |
+| `Q3` | DR RTO/RPO & Backup Retention | `4. Access Control, Identity & Zero-Trust Architecture` | `0.7463` | `0% / 0%` | `0% / 0%` | `CHECK (3/3 kw)` | `6374ms` |
+| `Q4` | Critical CVE SLA & CREST Pen Tests | `8. Vulnerability Management & Penetration Testing` | `0.8679` | `33% / 100%` | `33% / 100%` | `PASS (2/2 kw)` | `7280ms` |
+| `Q5` | Parental Leave *(Out-of-Scope)* | `Out-of-scope (Abstain)` | `0.1426` | `N/A` | `N/A` | `PASS (Abstained)` | `4393ms` |
+| `Q6` | Street Address & Menu *(Out-of-Scope)* | `Out-of-scope (Abstain)` | `0.0984` | `N/A` | `N/A` | `PASS (Abstained)` | `1978ms` |
 
-- **Mean Precision@3 (answerable)**: `41.7%`
-- **Mean Recall@3 (answerable)**: `100.0%`
-- **Abstention Accuracy**: `1/1` (`100%`, top score `0.2075 < 0.35`)
+- **Before Rerank (Dense Top-3)**: Mean `P@3 = 25.0%`, Mean `R@3 = 75.0%`
+- **After Rerank (Cohere Top-3)**: Mean `P@3 = 25.0%`, Mean `R@3 = 75.0%`
 - **Keyword Coverage**: `11/11` (`100%` across `Q1`–`Q4`)
+- **Abstention Accuracy**: `2/2` (`100%`, top scores `0.1426` and `0.0984 < 0.35`)
 
 ---
 
 ## Remarks: Free-Tier Rate Limits & Architectural Trade-Offs
 
-1. **Multi-Section Chunking Trade-Off**:
-   - With `~1,000`-token (`3,800`-char) chunks and `15%` (`570`-char) overlap, a `~1,500`-word document produces `3` chunks where each chunk spans multiple policy sections.
-   - Tracking `sections: string[]` alongside the primary `section` ensures evaluation and inspection capture every heading contained in a chunk; for a 3-chunk corpus, Top-3 reranking yields `100.0%` Recall@3 and `41.7%` Precision@3 (since all 3 chunks are returned in Top-3 while 1–2 contain the target section).
+1. **Chunk Granularity & Retrieval Selectivity**:
+   - With `~500`-token (`2,000`-char) chunks and `15%` (`300`-char) overlap, the 10-section sample policy produces `11` distinct chunks so Top-10 → Top-3 reranking is genuinely selective.
+   - Under strict primary-section matching where each answerable query targets 1 chunk out of 3 returned, the theoretical Precision@3 ceiling is `33.3%`. On `Q3`, the chunk containing Section 5 (`Business Continuity`) starts under Section 4 (`Access Control`), yielding `0%` strict primary-section match despite `3/3` answer keyword coverage.
 
 2. **Gemini Model Fallback**:
    - `lib/clients.ts` targets `text-embedding-004` (`outputDimensionality: 768`) with an automatic fallback to `gemini-embedding-001` (`768` dims) if `text-embedding-004` is unavailable on newer Google AI Studio keys.

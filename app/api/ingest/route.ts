@@ -3,6 +3,7 @@ import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { chunkDocument } from "@/lib/chunker";
 import { embedText768, getGeminiClient, getPineconeIndex } from "@/lib/clients";
+import { attachSessionCookie, resolveServerSession } from "@/lib/session";
 import type { IngestResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -10,6 +11,8 @@ export const dynamic = "force-dynamic";
 
 const EMBED_CONCURRENCY = 5;
 const UPSERT_BATCH_SIZE = 50;
+const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4 MB Vercel serverless limit guard
+const MAX_TEXT_CHARS = 80_000; // ~40 chunks max to prevent serverless timeout
 
 const IMAGE_MIME_MAP: Record<string, string> = {
   ".png": "image/png",
@@ -32,15 +35,12 @@ const SUPPORTED_EXTENSIONS = new Set([
 ]);
 
 class ClientInputError extends Error {
-  constructor(message: string) {
+  status: number;
+  constructor(message: string, status = 400) {
     super(message);
     this.name = "ClientInputError";
+    this.status = status;
   }
-}
-
-function sanitizeNamespace(ns?: string | null): string {
-  const cleaned = (ns ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "-");
-  return cleaned || `doc-${Date.now()}`;
 }
 
 function getExtension(filename: string): string {
@@ -49,7 +49,10 @@ function getExtension(filename: string): string {
 }
 
 function formatCsvText(raw: string): string {
-  const lines = raw.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim().length > 0);
+  const lines = raw
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => l.trim().length > 0);
   if (lines.length === 0) return "";
   const header = lines[0];
   if (lines.length === 1) return header;
@@ -110,6 +113,13 @@ async function extractImageTextWithGemini(
 }
 
 async function extractTextFromFile(file: File): Promise<string> {
+  if (file.size > MAX_PAYLOAD_BYTES) {
+    throw new ClientInputError(
+      "Uploaded file exceeds the 4 MB server payload limit. Large PDFs should be parsed client-side.",
+      413
+    );
+  }
+
   const ext = getExtension(file.name);
   if (!SUPPORTED_EXTENSIONS.has(ext)) {
     throw new ClientInputError(
@@ -148,9 +158,7 @@ async function extractTextFromFile(file: File): Promise<string> {
           "This PDF appears to be encrypted or password-protected. Please upload an unlocked PDF."
         );
       }
-      throw new ClientInputError(
-        `Unable to parse PDF "${file.name}": ${err instanceof Error ? err.message : "unknown error"}`
-      );
+      throw new ClientInputError(`Unable to parse PDF "${file.name}".`);
     }
   }
 
@@ -167,9 +175,7 @@ async function extractTextFromFile(file: File): Promise<string> {
       return cleaned;
     } catch (err) {
       if (err instanceof ClientInputError) throw err;
-      throw new ClientInputError(
-        `Unable to parse DOCX "${file.name}": ${err instanceof Error ? err.message : "unknown error"}`
-      );
+      throw new ClientInputError(`Unable to parse DOCX "${file.name}".`);
     }
   }
 
@@ -189,10 +195,28 @@ export async function POST(req: NextRequest) {
   const startedAt = performance.now();
 
   try {
+    const contentLengthHeader = req.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_PAYLOAD_BYTES) {
+        return NextResponse.json(
+          { error: "Request payload exceeds the 4 MB limit." },
+          { status: 413 }
+        );
+      }
+    }
+
+    const session = resolveServerSession(req, { createIfMissing: true });
+    if (!session) {
+      return NextResponse.json(
+        { error: "Unable to establish a server session." },
+        { status: 500 }
+      );
+    }
+
     let text = "";
     let title = "Untitled Document";
     let source = "pasted-text.txt";
-    let namespace = "";
 
     const contentType = req.headers.get("content-type") ?? "";
 
@@ -201,9 +225,7 @@ export async function POST(req: NextRequest) {
       const file = formData.get("file");
       const rawText = formData.get("text");
       const formTitle = formData.get("title");
-      const formNs = formData.get("namespace");
 
-      if (typeof formNs === "string") namespace = formNs;
       if (typeof formTitle === "string" && formTitle.trim()) {
         title = formTitle.trim();
       }
@@ -218,16 +240,22 @@ export async function POST(req: NextRequest) {
         text = rawText;
       }
     } else {
-      const body = (await req.json()) as {
+      const rawBody = await req.text();
+      if (Buffer.byteLength(rawBody, "utf8") > MAX_PAYLOAD_BYTES) {
+        return NextResponse.json(
+          { error: "JSON payload exceeds the 4 MB limit." },
+          { status: 413 }
+        );
+      }
+
+      const body = JSON.parse(rawBody) as {
         text?: string;
         title?: string;
         source?: string;
-        namespace?: string;
       };
       text = body.text ?? "";
       if (body.title?.trim()) title = body.title.trim();
       if (body.source?.trim()) source = body.source.trim();
-      if (body.namespace) namespace = body.namespace;
     }
 
     if (!text.trim()) {
@@ -240,7 +268,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const activeNamespace = sanitizeNamespace(namespace);
+    if (text.length > MAX_TEXT_CHARS) {
+      return NextResponse.json(
+        {
+          error: `Extracted document text (${text.length.toLocaleString()} chars) exceeds the ${MAX_TEXT_CHARS.toLocaleString()} character limit (~40 chunks). Please split or trim the document.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const activeNamespace = session.namespace;
     const chunks = chunkDocument({ text, source, title });
 
     if (chunks.length === 0) {
@@ -292,8 +329,11 @@ export async function POST(req: NextRequest) {
     // Clear previous vectors in this session namespace so re-indexing stays clean
     try {
       await nsIndex.deleteAll();
-    } catch {
-      // Ignore if namespace does not exist yet
+    } catch (deleteErr) {
+      console.warn(
+        `[ingest] deleteAll failed for namespace "${activeNamespace}" (may not exist yet):`,
+        deleteErr instanceof Error ? deleteErr.message : deleteErr
+      );
     }
 
     for (let i = 0; i < vectors.length; i += UPSERT_BATCH_SIZE) {
@@ -313,13 +353,16 @@ export async function POST(req: NextRequest) {
       chunks,
     };
 
-    return NextResponse.json(payload);
+    const res = NextResponse.json(payload);
+    return attachSessionCookie(res, session.cookieToSet);
   } catch (error) {
     if (error instanceof ClientInputError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    const message =
-      error instanceof Error ? error.message : "Failed to ingest document.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[ingest] Unhandled error:", error);
+    return NextResponse.json(
+      { error: "Document ingestion failed due to a server error." },
+      { status: 500 }
+    );
   }
 }

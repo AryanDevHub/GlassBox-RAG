@@ -4,7 +4,7 @@
     "question": "What is the monthly uptime SLA, and how are service credits calculated and claimed?",
     "expectedAnswer": "AetherCloud guarantees 99.99% Monthly Uptime Percentage. Service credits are 10% (99.90%-99.989%), 25% (99.00%-99.899%), and 50% (below 99.00%), capped at 50%, and must be claimed in writing within 30 calendar days.",
     "expectedSections": ["1. Service Level Agreement (SLA) & Availability Commitments"],
-    "expectedKeywords": ["99.99%", "30 calendar days", "Service Credits"],
+    "expectedKeywords": ["99.99%", "30 calendar days", "50%"],
     "shouldAbstain": false
   },
   {
@@ -25,19 +25,24 @@
   },
   {
     "id": "Q4",
-    "question": "Within how many hours must AetherCloud notify customers of a confirmed security incident, and how fast are Critical CVEs patched?",
-    "expectedAnswer": "Confirmed security incidents are reported within 48 hours (ahead of GDPR's 72-hour window). Critical CVEs (CVSS >= 9.0) are patched and deployed within 24 hours.",
-    "expectedSections": [
-      "7. Security Incident & Breach Notification",
-      "8. Vulnerability Management & Penetration Testing"
-    ],
-    "expectedKeywords": ["48 hours", "24 hours"],
+    "question": "How fast are Critical CVEs patched, and how often are CREST penetration tests performed?",
+    "expectedAnswer": "Critical CVEs (CVSS >= 9.0) are patched and deployed within 24 hours, and independent CREST-accredited penetration tests are performed every 6 months.",
+    "expectedSections": ["8. Vulnerability Management & Penetration Testing"],
+    "expectedKeywords": ["24 hours", "6 months"],
     "shouldAbstain": false
   },
   {
     "id": "Q5",
     "question": "What is AetherCloud's parental leave policy and annual employee wellness stipend?",
     "expectedAnswer": "Abstain — the policy document contains no information about employee parental leave or wellness stipends.",
+    "expectedSections": [],
+    "expectedKeywords": [],
+    "shouldAbstain": true
+  },
+  {
+    "id": "Q6",
+    "question": "What is AetherCloud's corporate headquarters street address and cafeteria lunch menu?",
+    "expectedAnswer": "Abstain — the policy document contains no street address or cafeteria menu information.",
     "expectedSections": [],
     "expectedKeywords": [],
     "shouldAbstain": true

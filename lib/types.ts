@@ -42,6 +42,13 @@ export interface RerankedChunk {
   metadata: ChunkMetadata;
 }
 
+export interface ClaimVerification {
+  statement: string;
+  citationIndex: number | null;
+  verdict: "supported" | "partial" | "unsupported";
+  evidenceQuote: string;
+}
+
 export interface QueryTelemetry {
   embedMs: number;
   retrieveMs: number;
@@ -57,6 +64,7 @@ export interface QueryResponse {
   answer: string;
   abstained: boolean;
   abstentionReason?: string;
+  claims: ClaimVerification[];
   topChunks: RerankedChunk[];
   rawRetrieval: RawRetrievalChunk[];
   telemetry: QueryTelemetry;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { Header } from "@/components/Header";
 import { KnowledgePanel } from "@/components/KnowledgePanel";
@@ -8,16 +8,11 @@ import { QueryPanel } from "@/components/QueryPanel";
 import type { IndexedChunk, QueryResponse } from "@/lib/types";
 
 export default function HomePage() {
-  const [namespace, setNamespace] = useState("session-default");
+  const [namespace, setNamespace] = useState("session-signed");
   const [chunks, setChunks] = useState<IndexedChunk[]>([]);
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [highlightedChunkIndex, setHighlightedChunkIndex] = useState<number | null>(null);
   const [highlightPulseKey, setHighlightPulseKey] = useState(0);
-
-  useEffect(() => {
-    const id = Math.random().toString(36).slice(2, 8);
-    setNamespace(`session-${id}`);
-  }, []);
 
   const handleIndexed = (data: {
     namespace: string;
@@ -60,31 +55,29 @@ export default function HomePage() {
           id="main-content"
           className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-12"
         >
-        <div className="lg:col-span-5">
-          <KnowledgePanel
-            namespace={namespace}
-            chunks={chunks}
-            topChunks={queryResult?.topChunks ?? []}
-            highlightedChunkIndex={highlightedChunkIndex}
-            highlightPulseKey={highlightPulseKey}
-            onIndexed={handleIndexed}
-          />
-        </div>
+          <div className="lg:col-span-5">
+            <KnowledgePanel
+              chunks={chunks}
+              topChunks={queryResult?.topChunks ?? []}
+              highlightedChunkIndex={highlightedChunkIndex}
+              highlightPulseKey={highlightPulseKey}
+              onIndexed={handleIndexed}
+            />
+          </div>
 
-        <div className="lg:col-span-7">
-          <QueryPanel
-            namespace={namespace}
-            hasIndexedChunks={chunks.length > 0}
-            queryResult={queryResult}
-            onQueryResult={(res) => {
-              setQueryResult(res);
-              setHighlightedChunkIndex(null);
-            }}
-            onCitationClick={handleCitationClick}
-            onSelectChunkIndex={triggerHighlight}
-          />
-        </div>
-      </main>
+          <div className="lg:col-span-7">
+            <QueryPanel
+              hasIndexedChunks={chunks.length > 0}
+              queryResult={queryResult}
+              onQueryResult={(res) => {
+                setQueryResult(res);
+                setHighlightedChunkIndex(null);
+              }}
+              onCitationClick={handleCitationClick}
+              onSelectChunkIndex={triggerHighlight}
+            />
+          </div>
+        </main>
       </div>
     </MotionConfig>
   );

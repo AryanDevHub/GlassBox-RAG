@@ -1,7 +1,7 @@
 import type { IndexedChunk } from "./types";
 
-export const CHUNK_TARGET_CHARS = 3800; // ~1,000 tokens (approx. 3.8 chars/token)
-export const CHUNK_OVERLAP_CHARS = 570; // 15% overlap
+export const CHUNK_TARGET_CHARS = 2000; // ~500 tokens (approx. 4 chars/token)
+export const CHUNK_OVERLAP_CHARS = 300; // 15% overlap
 
 const SEPARATORS = ["\n## ", "\n### ", "\n\n", "\n", ". ", " ", ""];
 
@@ -147,9 +147,9 @@ export function chunkDocument(params: {
   const overlapChars = params.overlapChars ?? CHUNK_OVERLAP_CHARS;
   const spans = extractSectionSpans(normalized);
 
-  // First split into smaller atomic units (~900 chars) so we can assemble
+  // First split into smaller atomic units (~500 chars) so we can assemble
   // overlapping windows cleanly without cutting mid-sentence.
-  const atomicMax = Math.max(400, Math.floor(targetChars / 4));
+  const atomicMax = Math.max(250, Math.floor(targetChars / 4));
   const atomicPieces = recursiveSplit(normalized, atomicMax, 0);
 
   const rawWindows: string[] = [];
