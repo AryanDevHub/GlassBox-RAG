@@ -2,20 +2,64 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GitCompare, Minus } from "lucide-react";
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  GitCompare,
+  Minus,
+} from "lucide-react";
 import type { RawRetrievalChunk, RerankedChunk } from "@/lib/types";
 
 interface RerankDrawerProps {
   rawRetrieval: RawRetrievalChunk[];
   topChunks: RerankedChunk[];
+  abstained?: boolean;
   onSelectChunkIndex: (chunkIndex: number) => void;
 }
 
 const SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
 
+function buildRetrievalAutopsy(
+  rawRetrieval: RawRetrievalChunk[],
+  topChunks: RerankedChunk[],
+  abstained: boolean
+): string {
+  const topScore = topChunks[0]?.relevanceScore ?? 0;
+  if (abstained) {
+    return `Top relevance score ${topScore.toFixed(4)} < 0.35 threshold — Abstained to prevent unsupported synthesis.`;
+  }
+
+  const topIds = new Set(topChunks.map((c) => c.id));
+  const rescued = topChunks.filter((c) => c.rawRank >= 4);
+  const demoted = rawRetrieval.filter((r) => r.rawRank <= 3 && !topIds.has(r.id));
+
+  const notes: string[] = [];
+  if (rescued.length > 0) {
+    const r = rescued[0];
+    notes.push(
+      `Rescued from Rank #${r.rawRank} → #${r.rerankRank} (${r.metadata.section})`
+    );
+  }
+  if (demoted.length > 0) {
+    const d = demoted[0];
+    notes.push(
+      `Demoted high-cosine distraction #${d.rawRank} (${d.cosineScore.toFixed(3)}) out of Top-3`
+    );
+  }
+  if (notes.length === 0) {
+    notes.push("Dense Top-3 candidates confirmed by Cohere Rerank v3.5.");
+  }
+
+  return notes.join(" · ");
+}
+
 export function RerankDrawer({
   rawRetrieval,
   topChunks,
+  abstained = false,
   onSelectChunkIndex,
 }: RerankDrawerProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -27,21 +71,23 @@ export function RerankDrawer({
     rerankMap.set(item.id, item);
   }
 
+  const autopsySummary = buildRetrievalAutopsy(rawRetrieval, topChunks, abstained);
+
   return (
-    <div className="overflow-hidden rounded-xl border border-[#1F1F23] bg-[#09090B]">
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D0F12]">
       <motion.button
         type="button"
         aria-expanded={isOpen}
         whileTap={{ scale: 0.995 }}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors duration-150 hover:bg-[#121215] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F59E0B]"
+        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors duration-150 hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#FF7138]"
       >
         <div className="flex items-center gap-2.5">
-          <GitCompare className="h-4 w-4 text-[#F59E0B]" />
+          <GitCompare className="h-4 w-4 text-[#FF9B52]" />
           <span className="text-xs font-semibold uppercase tracking-wider text-[#FAFAFA]">
             Before vs. After Reranking
           </span>
-          <span className="rounded border border-[#1F1F23] bg-[#0C0C0E] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
+          <span className="rounded border border-white/[0.08] bg-[#08090B] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
             Top-10 Pinecone → Top-{topChunks.length} Cohere v3.5
           </span>
         </div>
@@ -61,6 +107,21 @@ export function RerankDrawer({
             transition={SPRING}
             className="overflow-hidden border-t border-[#1F1F23]"
           >
+            {/* Deterministic Retrieval Autopsy Banner */}
+            <div
+              className={`flex items-center gap-2 border-b border-[#1F1F23] px-4 py-2.5 font-mono text-[11px] ${
+                abstained
+                  ? "bg-[#F59E0B]/10 text-[#F59E0B]"
+                  : "bg-[#0C0C0E] text-[#A1A1AA]"
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
+              <span>
+                <strong className="text-[#FAFAFA]">Retrieval Autopsy:</strong>{" "}
+                {autopsySummary}
+              </span>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>

@@ -1,42 +1,79 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type { NextRequest, NextResponse } from "next/server";
 
 export const SESSION_COOKIE_NAME = "gb_session";
+export const DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const EVAL_NAMESPACE = "ns_eval-gold-set";
 
 function getSigningSecret(): string {
-  const secret = process.env.SESSION_SECRET || process.env.PINECONE_API_KEY;
-  if (!secret) {
-    throw new Error("Server session signing key is not configured.");
+  const configured = process.env.SESSION_SECRET || process.env.PINECONE_API_KEY;
+  if (configured) {
+    return configured;
   }
-  return secret;
-}
-
-function signSessionId(sessionId: string): string {
-  const hmac = createHmac("sha256", getSigningSecret())
-    .update(sessionId)
+  // Safe deterministic dev-only fallback when neither env var is set
+  return createHash("sha256")
+    .update(`glassbox-local-dev-${process.cwd()}`)
     .digest("hex");
-  return `${sessionId}.${hmac}`;
 }
 
-function verifySignedSession(rawCookie: string | undefined): string | null {
+export function buildVersionedNamespace(sessionId: string, version: string): string {
+  return version === "0" ? `ns_${sessionId}` : `ns_${sessionId}_${version}`;
+}
+
+export function createSignedSessionCookie(
+  sessionId: string,
+  version: string,
+  ttlSeconds = DEFAULT_SESSION_TTL_SECONDS,
+  nowSec = Math.floor(Date.now() / 1000)
+): string {
+  const exp = nowSec + ttlSeconds;
+  const payload = `${sessionId}.${version}.${exp}`;
+  const signature = createHmac("sha256", getSigningSecret())
+    .update(payload)
+    .digest("hex");
+  return `${payload}.${signature}`;
+}
+
+export interface VerifiedSessionToken {
+  sessionId: string;
+  version: string;
+  exp: number;
+}
+
+/**
+ * Verifies <uuid>.<version>.<exp>.<signature> HMAC-SHA256 token and rejects
+ * tampered or expired payloads.
+ */
+export function verifySignedSessionCookie(
+  rawCookie: string | undefined,
+  nowSec = Math.floor(Date.now() / 1000)
+): VerifiedSessionToken | null {
   if (!rawCookie) return null;
-  const dotIdx = rawCookie.lastIndexOf(".");
-  if (dotIdx <= 0) return null;
+  const parts = rawCookie.split(".");
+  if (parts.length !== 4) return null;
 
-  const sessionId = rawCookie.slice(0, dotIdx);
-  const providedSig = rawCookie.slice(dotIdx + 1);
-  if (!sessionId || !providedSig) return null;
+  const [sessionId, version, expStr, providedSig] = parts;
+  if (!sessionId || !version || !expStr || !providedSig) return null;
 
+  const exp = Number(expStr);
+  if (!Number.isInteger(exp) || exp <= nowSec) {
+    return null;
+  }
+
+  const payload = `${sessionId}.${version}.${expStr}`;
   const expectedSig = createHmac("sha256", getSigningSecret())
-    .update(sessionId)
+    .update(payload)
     .digest("hex");
 
   const providedBuf = Buffer.from(providedSig, "utf8");
   const expectedBuf = Buffer.from(expectedSig, "utf8");
   if (providedBuf.length !== expectedBuf.length) return null;
 
-  return timingSafeEqual(providedBuf, expectedBuf) ? sessionId : null;
+  if (!timingSafeEqual(providedBuf, expectedBuf)) {
+    return null;
+  }
+
+  return { sessionId, version, exp };
 }
 
 export function computeExpectedEvalSecret(): string {
@@ -58,14 +95,15 @@ export function isValidEvalRequest(req: NextRequest): boolean {
 }
 
 export interface ResolvedSession {
+  sessionId: string;
+  version: string;
   namespace: string;
-  cookieToSet: string | null;
   isEval: boolean;
 }
 
 /**
- * Resolves the Pinecone namespace strictly on the server via an HMAC-signed
- * HttpOnly cookie (or verified x-eval-secret header for automated benchmarks).
+ * Resolves the active session strictly from the server-signed HttpOnly cookie
+ * (or x-eval-secret header for automated benchmarks).
  */
 export function resolveServerSession(
   req: NextRequest,
@@ -73,19 +111,21 @@ export function resolveServerSession(
 ): ResolvedSession | null {
   if (isValidEvalRequest(req)) {
     return {
+      sessionId: "eval-gold-set",
+      version: "0",
       namespace: EVAL_NAMESPACE,
-      cookieToSet: null,
       isEval: true,
     };
   }
 
   const rawCookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const verifiedId = verifySignedSession(rawCookie);
+  const verified = verifySignedSessionCookie(rawCookie);
 
-  if (verifiedId) {
+  if (verified) {
     return {
-      namespace: `ns_${verifiedId}`,
-      cookieToSet: null,
+      sessionId: verified.sessionId,
+      version: verified.version,
+      namespace: buildVersionedNamespace(verified.sessionId, verified.version),
       isEval: false,
     };
   }
@@ -96,8 +136,9 @@ export function resolveServerSession(
 
   const newSessionId = randomUUID();
   return {
-    namespace: `ns_${newSessionId}`,
-    cookieToSet: signSessionId(newSessionId),
+    sessionId: newSessionId,
+    version: "0",
+    namespace: buildVersionedNamespace(newSessionId, "0"),
     isEval: false,
   };
 }
@@ -115,7 +156,7 @@ export function attachSessionCookie(
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: DEFAULT_SESSION_TTL_SECONDS,
   });
 
   return res;

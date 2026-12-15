@@ -3,7 +3,12 @@ import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { chunkDocument } from "@/lib/chunker";
 import { embedText768, getGeminiClient, getPineconeIndex } from "@/lib/clients";
-import { attachSessionCookie, resolveServerSession } from "@/lib/session";
+import {
+  attachSessionCookie,
+  buildVersionedNamespace,
+  createSignedSessionCookie,
+  resolveServerSession,
+} from "@/lib/session";
 import type { IngestResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -34,18 +39,46 @@ const SUPPORTED_EXTENSIONS = new Set([
   ".webp",
 ]);
 
+type ErrorCode =
+  | "INVALID_FILE_SIGNATURE"
+  | "PAYLOAD_TOO_LARGE"
+  | "INVALID_INPUT"
+  | "INGEST_FAILED";
+
 class ClientInputError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code: ErrorCode;
+  constructor(message: string, status = 400, code: ErrorCode = "INVALID_INPUT") {
     super(message);
     this.name = "ClientInputError";
     this.status = status;
+    this.code = code;
   }
 }
 
 function getExtension(filename: string): string {
   const dot = filename.lastIndexOf(".");
   return dot >= 0 ? filename.slice(dot).toLowerCase() : "";
+}
+
+function hasPdfMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 // F
+  );
+}
+
+function hasDocxMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 && // P
+    bytes[1] === 0x4b && // K
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
 }
 
 function formatCsvText(raw: string): string {
@@ -115,8 +148,9 @@ async function extractImageTextWithGemini(
 async function extractTextFromFile(file: File): Promise<string> {
   if (file.size > MAX_PAYLOAD_BYTES) {
     throw new ClientInputError(
-      "Uploaded file exceeds the 4 MB server payload limit. Large PDFs should be parsed client-side.",
-      413
+      "Uploaded file exceeds the 4 MB server payload limit. Large PDFs/DOCX should be parsed client-side.",
+      413,
+      "PAYLOAD_TOO_LARGE"
     );
   }
 
@@ -140,8 +174,16 @@ async function extractTextFromFile(file: File): Promise<string> {
   }
 
   if (ext === ".pdf") {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!hasPdfMagicBytes(bytes)) {
+      throw new ClientInputError(
+        `Invalid PDF signature for "${file.name}". Expected %PDF header.`,
+        400,
+        "INVALID_FILE_SIGNATURE"
+      );
+    }
+
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
       const { text } = await extractText(bytes, { mergePages: true });
       const cleaned = (text ?? "").trim();
       if (!cleaned) {
@@ -163,8 +205,17 @@ async function extractTextFromFile(file: File): Promise<string> {
   }
 
   if (ext === ".docx") {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!hasDocxMagicBytes(bytes)) {
+      throw new ClientInputError(
+        `Invalid DOCX signature for "${file.name}". Expected ZIP/PK header.`,
+        400,
+        "INVALID_FILE_SIGNATURE"
+      );
+    }
+
     try {
-      const buffer = Buffer.from(await file.arrayBuffer());
+      const buffer = Buffer.from(bytes);
       const result = await mammoth.extractRawText({ buffer });
       const cleaned = result.value.trim();
       if (!cleaned) {
@@ -191,6 +242,20 @@ async function extractTextFromFile(file: File): Promise<string> {
   return extracted;
 }
 
+async function cleanupPreviousNamespace(
+  index: ReturnType<typeof getPineconeIndex>,
+  previousNamespace: string
+) {
+  try {
+    await index.namespace(previousNamespace).deleteAll();
+  } catch (err) {
+    console.warn(
+      `[ingest] Async cleanup failed for previous namespace "${previousNamespace}":`,
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
 export async function POST(req: NextRequest) {
   const startedAt = performance.now();
 
@@ -200,7 +265,10 @@ export async function POST(req: NextRequest) {
       const contentLength = Number(contentLengthHeader);
       if (Number.isFinite(contentLength) && contentLength > MAX_PAYLOAD_BYTES) {
         return NextResponse.json(
-          { error: "Request payload exceeds the 4 MB limit." },
+          {
+            error: "Request payload exceeds the 4 MB limit.",
+            code: "PAYLOAD_TOO_LARGE",
+          },
           { status: 413 }
         );
       }
@@ -209,7 +277,7 @@ export async function POST(req: NextRequest) {
     const session = resolveServerSession(req, { createIfMissing: true });
     if (!session) {
       return NextResponse.json(
-        { error: "Unable to establish a server session." },
+        { error: "Unable to establish a server session.", code: "INGEST_FAILED" },
         { status: 500 }
       );
     }
@@ -243,7 +311,10 @@ export async function POST(req: NextRequest) {
       const rawBody = await req.text();
       if (Buffer.byteLength(rawBody, "utf8") > MAX_PAYLOAD_BYTES) {
         return NextResponse.json(
-          { error: "JSON payload exceeds the 4 MB limit." },
+          {
+            error: "JSON payload exceeds the 4 MB limit.",
+            code: "PAYLOAD_TOO_LARGE",
+          },
           { status: 413 }
         );
       }
@@ -263,6 +334,7 @@ export async function POST(req: NextRequest) {
         {
           error:
             "No readable text found. Paste text or upload a supported document (.pdf, .docx, .csv, .json, .txt, .md) or image (.png, .jpg, .jpeg, .webp).",
+          code: "INVALID_INPUT",
         },
         { status: 400 }
       );
@@ -272,20 +344,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: `Extracted document text (${text.length.toLocaleString()} chars) exceeds the ${MAX_TEXT_CHARS.toLocaleString()} character limit (~40 chunks). Please split or trim the document.`,
+          code: "INVALID_INPUT",
         },
         { status: 400 }
       );
     }
 
-    const activeNamespace = session.namespace;
     const chunks = chunkDocument({ text, source, title });
 
     if (chunks.length === 0) {
       return NextResponse.json(
-        { error: "No indexable chunks could be extracted from the document." },
+        {
+          error: "No indexable chunks could be extracted from the document.",
+          code: "INVALID_INPUT",
+        },
         { status: 400 }
       );
     }
+
+    // Atomic Staged Indexing: write to a new versioned namespace before cleaning up old data
+    const previousNamespace =
+      !session.isEval && session.version !== "0" ? session.namespace : null;
+    const nextVersion = session.isEval ? session.version : `v${Date.now()}`;
+    const targetNamespace = session.isEval
+      ? session.namespace
+      : buildVersionedNamespace(session.sessionId, nextVersion);
 
     // Embed chunks in bounded parallel batches
     const vectors: {
@@ -308,7 +391,7 @@ export async function POST(req: NextRequest) {
 
       batch.forEach((chunk, idx) => {
         vectors.push({
-          id: `${activeNamespace}-${chunk.id}`,
+          id: `${targetNamespace}-${chunk.id}`,
           values: embeddings[idx],
           metadata: {
             source: chunk.source,
@@ -324,28 +407,31 @@ export async function POST(req: NextRequest) {
     }
 
     const index = getPineconeIndex();
-    const nsIndex = index.namespace(activeNamespace);
+    const nsIndex = index.namespace(targetNamespace);
 
-    // Clear previous vectors in this session namespace so re-indexing stays clean
-    try {
-      await nsIndex.deleteAll();
-    } catch (deleteErr) {
-      console.warn(
-        `[ingest] deleteAll failed for namespace "${activeNamespace}" (may not exist yet):`,
-        deleteErr instanceof Error ? deleteErr.message : deleteErr
-      );
-    }
-
+    let upsertedCount = 0;
     for (let i = 0; i < vectors.length; i += UPSERT_BATCH_SIZE) {
       const batch = vectors.slice(i, i + UPSERT_BATCH_SIZE);
       await nsIndex.upsert(batch);
+      upsertedCount += batch.length;
+    }
+
+    if (upsertedCount !== chunks.length) {
+      throw new Error(
+        `Upserted vector count (${upsertedCount}) did not match chunk count (${chunks.length}).`
+      );
+    }
+
+    // Clean up previous versioned namespace asynchronously AFTER upsert succeeds
+    if (previousNamespace && previousNamespace !== targetNamespace) {
+      void cleanupPreviousNamespace(index, previousNamespace);
     }
 
     const latencyMs = Math.round(performance.now() - startedAt);
 
     const payload: IngestResponse = {
       ok: true,
-      namespace: activeNamespace,
+      namespace: targetNamespace,
       title,
       source,
       chunkCount: chunks.length,
@@ -354,14 +440,24 @@ export async function POST(req: NextRequest) {
     };
 
     const res = NextResponse.json(payload);
-    return attachSessionCookie(res, session.cookieToSet);
+    if (!session.isEval) {
+      const newCookie = createSignedSessionCookie(session.sessionId, nextVersion);
+      return attachSessionCookie(res, newCookie);
+    }
+    return res;
   } catch (error) {
     if (error instanceof ClientInputError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.status }
+      );
     }
     console.error("[ingest] Unhandled error:", error);
     return NextResponse.json(
-      { error: "Document ingestion failed due to a server error." },
+      {
+        error: "Document ingestion failed due to a server error.",
+        code: "INGEST_FAILED",
+      },
       { status: 500 }
     );
   }

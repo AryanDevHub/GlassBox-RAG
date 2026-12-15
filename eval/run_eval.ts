@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SAMPLE_DOC_SOURCE, SAMPLE_DOC_TEXT, SAMPLE_DOC_TITLE } from "../lib/sample-doc";
 import { computeExpectedEvalSecret } from "../lib/session";
-import type { QueryResponse } from "../lib/types";
+import type { ChunkMetadata, QueryResponse } from "../lib/types";
 
 interface GoldCase {
   id: string;
@@ -30,16 +30,53 @@ function loadEnvLocalIfPresent() {
   }
 }
 
-function evaluateTop3PrimarySection(
-  sections: string[],
-  expectedSections: string[]
-): { precisionAt3: number; recallAt3: number } {
+function getChunkHeadings(meta: ChunkMetadata): string[] {
+  const list = Array.isArray(meta.sections) ? meta.sections : [meta.section];
+  return Array.from(new Set([meta.section, ...list]));
+}
+
+function isChunkRelevant(meta: ChunkMetadata, expectedSet: Set<string>): boolean {
+  return getChunkHeadings(meta).some((h) => expectedSet.has(h));
+}
+
+function computeRankingMetrics(
+  rankedMetas: ChunkMetadata[],
+  expectedSections: string[],
+  k: number
+): { precisionAtK: number; recallAtK: number; mrr: number; ndcgAtK: number } {
   const expectedSet = new Set(expectedSections);
-  const relevantCount = sections.filter((s) => expectedSet.has(s)).length;
-  const uniqueMatched = new Set(sections.filter((s) => expectedSet.has(s)));
+  const topK = rankedMetas.slice(0, k);
+
+  let relevantCount = 0;
+  let firstRelevantRank = 0;
+  let dcg = 0;
+  const matchedSections = new Set<string>();
+
+  topK.forEach((meta, idx) => {
+    const rank = idx + 1;
+    const rel = isChunkRelevant(meta, expectedSet) ? 1 : 0;
+    if (rel === 1) {
+      relevantCount += 1;
+      if (firstRelevantRank === 0) firstRelevantRank = rank;
+      dcg += 1 / Math.log2(rank + 1);
+      for (const h of getChunkHeadings(meta)) {
+        if (expectedSet.has(h)) matchedSections.add(h);
+      }
+    }
+  });
+
+  // Ideal DCG bounded by min(k, expectedSet.size) or total relevant found up to k
+  const idealHits = Math.min(k, Math.max(1, relevantCount, expectedSet.size));
+  let idcg = 0;
+  for (let i = 1; i <= idealHits; i++) {
+    idcg += 1 / Math.log2(i + 1);
+  }
+
   return {
-    precisionAt3: sections.length > 0 ? relevantCount / sections.length : 0,
-    recallAt3: expectedSet.size > 0 ? uniqueMatched.size / expectedSet.size : 0,
+    precisionAtK: topK.length > 0 ? relevantCount / topK.length : 0,
+    recallAtK: expectedSet.size > 0 ? matchedSections.size / expectedSet.size : 0,
+    mrr: firstRelevantRank > 0 ? 1 / firstRelevantRank : 0,
+    ndcgAtK: idcg > 0 ? dcg / idcg : 0,
   };
 }
 
@@ -53,7 +90,6 @@ async function main() {
   console.log(`\nGlassBox RAG — Gold Set Evaluation (${goldSet.length} cases)`);
   console.log(`Target API: ${BASE_URL}\n`);
 
-  // 1. Ingest the expanded sample document into the eval namespace
   console.log("1) Ingesting sample document via x-eval-secret...");
   const ingestRes = await fetch(`${BASE_URL}/api/ingest`, {
     method: "POST",
@@ -82,60 +118,36 @@ async function main() {
   await new Promise((r) => setTimeout(r, 2500));
   console.log("");
 
-  // 2. Run each gold set query
-  let densePrecisionSum = 0;
-  let denseRecallSum = 0;
-  let rerankPrecisionSum = 0;
-  let rerankRecallSum = 0;
+  let recallAt10Sum = 0;
+  let mrrAt10Sum = 0;
+
+  let denseP3Sum = 0;
+  let denseR3Sum = 0;
+  let denseNdcg3Sum = 0;
+
+  let rerankP3Sum = 0;
+  let rerankR3Sum = 0;
+  let rerankNdcg3Sum = 0;
+
   let answerableCount = 0;
   let keywordHitsTotal = 0;
   let keywordTotal = 0;
   let abstentionCorrect = 0;
   let abstentionTotal = 0;
 
+  let citationsValidTotal = 0;
+  let quotesMatchedTotal = 0;
+  let totalClaimsAll = 0;
+
   const rows: string[] = [];
-  const resultsPayload: {
-    timestamp: string;
-    namespace: string;
-    ingest: { chunkCount: number; latencyMs: number };
-    cases: Array<{
-      id: string;
-      question: string;
-      shouldAbstain: boolean;
-      abstained: boolean;
-      topScore: number;
-      topSection: string | null;
-      denseTop3Precision: number | null;
-      denseTop3Recall: number | null;
-      rerankTop3Precision: number | null;
-      rerankTop3Recall: number | null;
-      keywordHits: string | null;
-      claimsCount: number;
-      status: string;
-      latencyMs: number;
-    }>;
-    summary: {
-      denseMeanPrecisionAt3: number;
-      denseMeanRecallAt3: number;
-      rerankMeanPrecisionAt3: number;
-      rerankMeanRecallAt3: number;
-      keywordCoverage: string;
-      abstentionAccuracy: string;
-    };
-  } = {
+  const resultsPayload: Record<string, unknown> = {
     timestamp: new Date().toISOString(),
     namespace: ingestData.namespace,
     ingest: { chunkCount: ingestData.chunkCount, latencyMs: ingestData.latencyMs },
-    cases: [],
-    summary: {
-      denseMeanPrecisionAt3: 0,
-      denseMeanRecallAt3: 0,
-      rerankMeanPrecisionAt3: 0,
-      rerankMeanRecallAt3: 0,
-      keywordCoverage: "0/0",
-      abstentionAccuracy: "0/0",
-    },
+    cases: [] as Array<Record<string, unknown>>,
   };
+
+  const casesOut: Array<Record<string, unknown>> = [];
 
   for (const item of goldSet) {
     const queryRes = await fetch(`${BASE_URL}/api/query`, {
@@ -162,21 +174,16 @@ async function main() {
       if (passed) abstentionCorrect += 1;
       const status = passed ? "PASS (Abstained)" : "FAIL (Answered)";
       rows.push(
-        `| ${item.id} | Out-of-scope (Abstain) | ${topScore.toFixed(4)} | N/A | N/A | ${status} | ${data.telemetry.totalMs}ms |`
+        `| ${item.id} | Out-of-scope / Adversarial | ${topScore.toFixed(
+          4
+        )} | N/A | N/A | ${status} | ${data.telemetry.totalMs}ms |`
       );
-      resultsPayload.cases.push({
+      casesOut.push({
         id: item.id,
         question: item.question,
         shouldAbstain: true,
         abstained: data.abstained,
         topScore,
-        topSection: data.topChunks[0]?.metadata.section ?? null,
-        denseTop3Precision: null,
-        denseTop3Recall: null,
-        rerankTop3Precision: null,
-        rerankTop3Recall: null,
-        keywordHits: null,
-        claimsCount: data.claims?.length ?? 0,
         status,
         latencyMs: data.telemetry.totalMs,
       });
@@ -185,25 +192,23 @@ async function main() {
 
     answerableCount += 1;
 
-    // Strict primary-section matching: Before Rerank (Dense Top-3) vs After Rerank (Cohere Top-3)
-    const denseTop3Sections = data.rawRetrieval
-      .slice(0, 3)
-      .map((c) => c.metadata.section);
-    const rerankTop3Sections = data.topChunks.map((c) => c.metadata.section);
+    const rawMetas = data.rawRetrieval.map((c) => c.metadata);
+    const rerankMetas = data.topChunks.map((c) => c.metadata);
 
-    const denseMetrics = evaluateTop3PrimarySection(
-      denseTop3Sections,
-      item.expectedSections
-    );
-    const rerankMetrics = evaluateTop3PrimarySection(
-      rerankTop3Sections,
-      item.expectedSections
-    );
+    const top10Metrics = computeRankingMetrics(rawMetas, item.expectedSections, 10);
+    const denseTop3 = computeRankingMetrics(rawMetas, item.expectedSections, 3);
+    const rerankTop3 = computeRankingMetrics(rerankMetas, item.expectedSections, 3);
 
-    densePrecisionSum += denseMetrics.precisionAt3;
-    denseRecallSum += denseMetrics.recallAt3;
-    rerankPrecisionSum += rerankMetrics.precisionAt3;
-    rerankRecallSum += rerankMetrics.recallAt3;
+    recallAt10Sum += top10Metrics.recallAtK;
+    mrrAt10Sum += top10Metrics.mrr;
+
+    denseP3Sum += denseTop3.precisionAtK;
+    denseR3Sum += denseTop3.recallAtK;
+    denseNdcg3Sum += denseTop3.ndcgAtK;
+
+    rerankP3Sum += rerankTop3.precisionAtK;
+    rerankR3Sum += rerankTop3.recallAtK;
+    rerankNdcg3Sum += rerankTop3.ndcgAtK;
 
     const kwHits = item.expectedKeywords.filter((kw) =>
       data.answer.toLowerCase().includes(kw.toLowerCase())
@@ -211,54 +216,71 @@ async function main() {
     keywordHitsTotal += kwHits;
     keywordTotal += item.expectedKeywords.length;
 
+    if (data.evidenceIntegrity) {
+      citationsValidTotal += data.evidenceIntegrity.citationsValidCount;
+      quotesMatchedTotal += data.evidenceIntegrity.quotesMatchedCount;
+      totalClaimsAll += data.evidenceIntegrity.totalClaims;
+    }
+
     const status =
-      !data.abstained && rerankMetrics.recallAt3 > 0 && kwHits > 0
-        ? "PASS"
-        : "CHECK";
+      !data.abstained && rerankTop3.recallAtK > 0 && kwHits > 0 ? "PASS" : "CHECK";
 
     rows.push(
-      `| ${item.id} | ${rerankTop3Sections[0] ?? "None"} | ${topScore.toFixed(
+      `| ${item.id} | ${rerankMetas[0]?.section ?? "None"} | ${topScore.toFixed(
         4
-      )} | ${(denseMetrics.precisionAt3 * 100).toFixed(0)}% / ${(
-        denseMetrics.recallAt3 * 100
-      ).toFixed(0)}% | ${(rerankMetrics.precisionAt3 * 100).toFixed(0)}% / ${(
-        rerankMetrics.recallAt3 * 100
+      )} | ${(denseTop3.precisionAtK * 100).toFixed(0)}% / ${(
+        denseTop3.recallAtK * 100
+      ).toFixed(0)}% | ${(rerankTop3.precisionAtK * 100).toFixed(0)}% / ${(
+        rerankTop3.recallAtK * 100
       ).toFixed(0)}% | ${status} (${kwHits}/${item.expectedKeywords.length} kw) | ${
         data.telemetry.totalMs
       }ms |`
     );
 
-    resultsPayload.cases.push({
+    casesOut.push({
       id: item.id,
       question: item.question,
       shouldAbstain: false,
       abstained: data.abstained,
       topScore,
-      topSection: rerankTop3Sections[0] ?? null,
-      denseTop3Precision: denseMetrics.precisionAt3,
-      denseTop3Recall: denseMetrics.recallAt3,
-      rerankTop3Precision: rerankMetrics.precisionAt3,
-      rerankTop3Recall: rerankMetrics.recallAt3,
+      topSection: rerankMetas[0]?.section ?? null,
+      recallAt10: top10Metrics.recallAtK,
+      mrrAt10: top10Metrics.mrr,
+      denseTop3Precision: denseTop3.precisionAtK,
+      denseTop3Recall: denseTop3.recallAtK,
+      denseTop3Ndcg: denseTop3.ndcgAtK,
+      rerankTop3Precision: rerankTop3.precisionAtK,
+      rerankTop3Recall: rerankTop3.recallAtK,
+      rerankTop3Ndcg: rerankTop3.ndcgAtK,
       keywordHits: `${kwHits}/${item.expectedKeywords.length}`,
-      claimsCount: data.claims?.length ?? 0,
+      evidenceIntegrity: data.evidenceIntegrity ?? null,
       status,
       latencyMs: data.telemetry.totalMs,
     });
   }
 
-  const denseAvgP = answerableCount > 0 ? (densePrecisionSum / answerableCount) * 100 : 0;
-  const denseAvgR = answerableCount > 0 ? (denseRecallSum / answerableCount) * 100 : 0;
-  const rerankAvgP = answerableCount > 0 ? (rerankPrecisionSum / answerableCount) * 100 : 0;
-  const rerankAvgR = answerableCount > 0 ? (rerankRecallSum / answerableCount) * 100 : 0;
+  const pct = (sum: number, denom: number) =>
+    denom > 0 ? Number(((sum / denom) * 100).toFixed(1)) : 0;
 
-  resultsPayload.summary = {
-    denseMeanPrecisionAt3: Number(denseAvgP.toFixed(1)),
-    denseMeanRecallAt3: Number(denseAvgR.toFixed(1)),
-    rerankMeanPrecisionAt3: Number(rerankAvgP.toFixed(1)),
-    rerankMeanRecallAt3: Number(rerankAvgR.toFixed(1)),
+  const summary = {
+    recallAt10Pct: pct(recallAt10Sum, answerableCount),
+    mrrAt10: answerableCount > 0 ? Number((mrrAt10Sum / answerableCount).toFixed(3)) : 0,
+    denseMeanPrecisionAt3Pct: pct(denseP3Sum, answerableCount),
+    denseMeanRecallAt3Pct: pct(denseR3Sum, answerableCount),
+    denseMeanNdcgAt3:
+      answerableCount > 0 ? Number((denseNdcg3Sum / answerableCount).toFixed(3)) : 0,
+    rerankMeanPrecisionAt3Pct: pct(rerankP3Sum, answerableCount),
+    rerankMeanRecallAt3Pct: pct(rerankR3Sum, answerableCount),
+    rerankMeanNdcgAt3:
+      answerableCount > 0 ? Number((rerankNdcg3Sum / answerableCount).toFixed(3)) : 0,
     keywordCoverage: `${keywordHitsTotal}/${keywordTotal}`,
+    citationValidityPct: pct(citationsValidTotal, totalClaimsAll),
+    quoteMatchRatePct: pct(quotesMatchedTotal, totalClaimsAll),
     abstentionAccuracy: `${abstentionCorrect}/${abstentionTotal}`,
   };
+
+  resultsPayload.cases = casesOut;
+  resultsPayload.summary = summary;
 
   const resultsPath = path.join(process.cwd(), "eval", "results.json");
   fs.writeFileSync(resultsPath, JSON.stringify(resultsPayload, null, 2), "utf-8");
@@ -272,11 +294,19 @@ async function main() {
     console.log(r);
   }
 
-  console.log("\nSummary (Strict Primary-Section Matching):");
-  console.log(`- Before Rerank (Dense Top-3)  — Mean P@3: ${denseAvgP.toFixed(1)}%, Mean R@3: ${denseAvgR.toFixed(1)}%`);
-  console.log(`- After Rerank (Cohere Top-3)  — Mean P@3: ${rerankAvgP.toFixed(1)}%, Mean R@3: ${rerankAvgR.toFixed(1)}%`);
-  console.log(`- Keyword Coverage:              ${keywordHitsTotal}/${keywordTotal}`);
-  console.log(`- Abstention Accuracy:           ${abstentionCorrect}/${abstentionTotal}`);
+  console.log("\nSummary (Chunk-Level Section Matching):");
+  console.log(`- Recall@10:                     ${summary.recallAt10Pct}%`);
+  console.log(`- MRR@10:                        ${summary.mrrAt10}`);
+  console.log(
+    `- Before Rerank (Dense Top-3)  — P@3: ${summary.denseMeanPrecisionAt3Pct}%, R@3: ${summary.denseMeanRecallAt3Pct}%, nDCG@3: ${summary.denseMeanNdcgAt3}`
+  );
+  console.log(
+    `- After Rerank (Cohere Top-3)  — P@3: ${summary.rerankMeanPrecisionAt3Pct}%, R@3: ${summary.rerankMeanRecallAt3Pct}%, nDCG@3: ${summary.rerankMeanNdcgAt3}`
+  );
+  console.log(`- Citation Validity:             ${summary.citationValidityPct}% (${citationsValidTotal}/${totalClaimsAll})`);
+  console.log(`- Quote Match Rate:              ${summary.quoteMatchRatePct}% (${quotesMatchedTotal}/${totalClaimsAll})`);
+  console.log(`- Keyword Coverage:              ${summary.keywordCoverage}`);
+  console.log(`- Abstention Accuracy:           ${summary.abstentionAccuracy}`);
 }
 
 main().catch((err) => {

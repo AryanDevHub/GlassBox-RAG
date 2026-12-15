@@ -47,6 +47,17 @@ export interface ClaimVerification {
   citationIndex: number | null;
   verdict: "supported" | "partial" | "unsupported";
   evidenceQuote: string;
+  citationValid?: boolean;
+  quoteMatched?: boolean;
+  originalVerdict?: "supported" | "partial" | "unsupported";
+}
+
+export interface EvidenceIntegrity {
+  citationsValidCount: number;
+  quotesMatchedCount: number;
+  supportedCount: number;
+  totalClaims: number;
+  citationCoveragePct: number;
 }
 
 export interface QueryTelemetry {
@@ -65,6 +76,7 @@ export interface QueryResponse {
   abstained: boolean;
   abstentionReason?: string;
   claims: ClaimVerification[];
+  evidenceIntegrity?: EvidenceIntegrity;
   topChunks: RerankedChunk[];
   rawRetrieval: RawRetrievalChunk[];
   telemetry: QueryTelemetry;

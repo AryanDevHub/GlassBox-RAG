@@ -5,20 +5,70 @@
 @layer base {
   html,
   body {
-    background-color: #09090b;
+    background-color: #08090b;
     color: #fafafa;
     color-scheme: dark;
   }
 }
 
+/* Stationary warm amber ambient lighting */
+.amber-ambient-glow {
+  background: radial-gradient(
+    ellipse at 50% -10%,
+    rgba(255, 113, 56, 0.08),
+    transparent 60%
+  );
+}
+
 /* Subtle paper-grain texture over obsidian canvas */
 .paper-grain {
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
 }
 
 /* Tabular telemetry utility */
 .tabular-telemetry {
   font-variant-numeric: tabular-nums;
+}
+
+/* Concentric amber pulse ring for active voice listening */
+@keyframes amberRingPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.amber-pulse-ring {
+  animation: amberRingPulse 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.amber-pulse-ring-delayed {
+  animation: amberRingPulse 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.55s infinite;
+}
+
+/* Subtle amber equalizer bars while TTS is speaking */
+@keyframes eqBar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar-1 {
+  animation: eqBar 0.7s ease-in-out infinite;
+}
+.eq-bar-2 {
+  animation: eqBar 0.7s ease-in-out 0.18s infinite;
+}
+.eq-bar-3 {
+  animation: eqBar 0.7s ease-in-out 0.36s infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -43,10 +93,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1f1f23;
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2e2e34;
+  background: rgba(255, 255, 255, 0.2);
 }

@@ -16,6 +16,7 @@ interface KnowledgePanelProps {
     namespace: string;
     chunks: IndexedChunk[];
     latencyMs: number;
+    isSampleDoc: boolean;
   }) => void;
 }
 
@@ -55,15 +56,38 @@ function getFormatBadge(filename: string): string {
 }
 
 /**
+ * Replaces stray U+FFFD replacement glyphs and broken control characters
+ * so PDFs with unmapped en-dashes or bullets render cleanly.
+ */
+function sanitizeExtractedText(raw: string): string {
+  return raw
+    .replace(/\uFFFD+/g, " - ")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, " ")
+    .replace(/[^\S\r\n]{2,}/g, " ")
+    .trim();
+}
+
+/**
  * Extracts text from a PDF directly in the browser using pdfjs-dist so
  * 5-10 MB PDFs never hit Vercel's 4.5 MB serverless body size limit.
  */
 async function extractPdfTextInBrowser(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x25 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x44 ||
+    bytes[3] !== 0x46
+  ) {
+    throw new Error("Invalid PDF file signature (expected %PDF header).");
+  }
+
   const pdfjsLib = await import("pdfjs-dist");
   pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
-  const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const loadingTask = pdfjsLib.getDocument({ data: bytes });
   const pdf = await loadingTask.promise;
 
   const pageTexts: string[] = [];
@@ -78,7 +102,7 @@ async function extractPdfTextInBrowser(file: File): Promise<string> {
     }
   }
 
-  return pageTexts.join("\n\n").trim();
+  return sanitizeExtractedText(pageTexts.join("\n\n"));
 }
 
 /**
@@ -86,8 +110,19 @@ async function extractPdfTextInBrowser(file: File): Promise<string> {
  * so 5-10 MB DOCX files avoid Vercel's 4.5 MB serverless body size limit.
  */
 async function extractDocxTextInBrowser(file: File): Promise<string> {
-  const mammoth = await import("mammoth");
   const arrayBuffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b ||
+    bytes[2] !== 0x03 ||
+    bytes[3] !== 0x04
+  ) {
+    throw new Error("Invalid DOCX file signature (expected PK ZIP header).");
+  }
+
+  const mammoth = await import("mammoth");
   const result = await mammoth.extractRawText({ arrayBuffer });
   return result.value.trim();
 }
@@ -265,10 +300,16 @@ export function KnowledgePanel({
         latencyMs: data.latencyMs,
       });
 
+      const isSample =
+        !selectedFile &&
+        source === SAMPLE_DOC_SOURCE &&
+        text.trim() === SAMPLE_DOC_TEXT.trim();
+
       onIndexed({
         namespace: data.namespace,
         chunks: data.chunks,
         latencyMs: data.latencyMs,
+        isSampleDoc: isSample,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Indexing failed.");
@@ -289,9 +330,9 @@ export function KnowledgePanel({
     : "Index Document";
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-[#1F1F23] bg-[#0C0C0E]">
+    <section className="flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D0F12]/85 backdrop-blur-md">
       {/* Panel Header */}
-      <div className="flex items-center justify-between border-b border-[#1F1F23] px-4 py-3">
+      <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
         <div className="flex items-center gap-2">
           <Database className="h-4 w-4 text-[#A1A1AA]" />
           <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#FAFAFA]">
@@ -303,15 +344,15 @@ export function KnowledgePanel({
           type="button"
           whileTap={{ scale: 0.98 }}
           onClick={handleLoadSample}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#1F1F23] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-[#FAFAFA] transition-colors duration-150 hover:border-[#2E2E34] hover:bg-[#121215]"
+          className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#FAFAFA] transition-colors duration-150 hover:border-[#FF7138]/40 hover:bg-white/[0.08]"
         >
-          <BookOpen className="h-3.5 w-3.5 text-[#F59E0B]" />
+          <BookOpen className="h-3.5 w-3.5 text-[#FF9B52]" />
           Load Sample Doc
         </motion.button>
       </div>
 
       {/* Input & Upload Area */}
-      <div className="space-y-3 border-b border-[#1F1F23] p-4">
+      <div className="space-y-3 border-b border-white/[0.08] p-4">
         <div className="flex items-center gap-2">
           <label htmlFor="doc-title-input" className="sr-only">
             Document Title
@@ -322,7 +363,7 @@ export function KnowledgePanel({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Document title..."
-            className="w-full rounded-md border border-[#1F1F23] bg-[#09090B] px-3 py-1.5 text-xs text-[#FAFAFA] placeholder-[#A1A1AA]/60 transition-colors focus:border-[#2E2E34] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#F59E0B]"
+            className="w-full rounded-md border border-white/[0.08] bg-[#08090B]/90 px-3 py-1.5 text-xs text-[#FAFAFA] placeholder-[#A1A1AA]/60 transition-all focus:border-[#FF7138]/50 focus:shadow-[0_0_24px_-6px_rgba(255,113,56,0.28)] focus-visible:outline-none"
           />
           <input
             ref={fileInputRef}
@@ -376,10 +417,10 @@ export function KnowledgePanel({
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => void handleDrop(e)}
-          className={`relative rounded-md border transition-colors duration-150 ${
+          className={`relative rounded-md border transition-all duration-150 ${
             isDragging
-              ? "border-[#F59E0B] bg-[#121215]"
-              : "border-[#1F1F23] bg-[#09090B] focus-within:border-[#2E2E34]"
+              ? "border-[#FF7138] bg-[#121215]"
+              : "border-white/[0.08] bg-[#08090B]/90 focus-within:border-[#FF7138]/50 focus-within:shadow-[0_0_24px_-6px_rgba(255,113,56,0.28)]"
           }`}
         >
           <label htmlFor="doc-text-input" className="sr-only">
@@ -444,7 +485,7 @@ export function KnowledgePanel({
       </div>
 
       {/* Source Inspector List */}
-      <div className="flex items-center justify-between border-b border-[#1F1F23] bg-[#09090B] px-4 py-2">
+      <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0F12] px-4 py-2">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
           Source Inspector ({chunks.length})
         </span>
@@ -453,7 +494,7 @@ export function KnowledgePanel({
         </span>
       </div>
 
-      <div className="max-h-[460px] flex-1 space-y-2 overflow-y-auto p-4">
+      <div className="max-h-[460px] flex-1 space-y-2 overflow-y-auto bg-[#0D0F12] p-4">
         {chunks.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#1F1F23] py-12 text-center">
             <FileText className="mb-2 h-5 w-5 text-[#A1A1AA]/40" />
@@ -478,10 +519,10 @@ export function KnowledgePanel({
                 }}
                 className={`rounded-lg border p-3 transition-colors duration-150 ${
                   isHighlighted
-                    ? "border-[#2E2E34] border-l-2 border-l-[#F59E0B] bg-[#121215]"
+                    ? "border-white/[0.14] border-l-2 border-l-[#FF7138] bg-[#14171C]"
                     : cited
-                    ? "border-[#2E2E34] bg-[#09090B] hover:bg-[#121215]"
-                    : "border-[#1F1F23] bg-[#09090B] hover:border-[#2E2E34] hover:bg-[#121215]"
+                    ? "border-white/[0.12] bg-[#08090B] hover:bg-[#121418]"
+                    : "border-white/[0.08] bg-[#08090B] hover:border-white/[0.14] hover:bg-[#121418]"
                 }`}
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
@@ -507,7 +548,7 @@ export function KnowledgePanel({
                 </div>
 
                 <p className="line-clamp-4 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#A1A1AA]">
-                  {chunk.text}
+                  {sanitizeExtractedText(chunk.text)}
                 </p>
               </div>
             );

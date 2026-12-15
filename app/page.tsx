@@ -10,6 +10,7 @@ import type { IndexedChunk, QueryResponse } from "@/lib/types";
 export default function HomePage() {
   const [namespace, setNamespace] = useState("session-signed");
   const [chunks, setChunks] = useState<IndexedChunk[]>([]);
+  const [isSampleDoc, setIsSampleDoc] = useState(false);
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [highlightedChunkIndex, setHighlightedChunkIndex] = useState<number | null>(null);
   const [highlightPulseKey, setHighlightPulseKey] = useState(0);
@@ -18,9 +19,11 @@ export default function HomePage() {
     namespace: string;
     chunks: IndexedChunk[];
     latencyMs: number;
+    isSampleDoc: boolean;
   }) => {
     setNamespace(data.namespace);
     setChunks(data.chunks);
+    setIsSampleDoc(data.isSampleDoc);
     setQueryResult(null);
     setHighlightedChunkIndex(null);
   };
@@ -42,7 +45,7 @@ export default function HomePage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-screen flex-col bg-[#09090B] text-[#FAFAFA]">
+      <div className="flex min-h-screen flex-col bg-transparent text-[#FAFAFA]">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:border focus:border-[#F59E0B] focus:bg-[#0C0C0E] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#FAFAFA]"
@@ -68,6 +71,7 @@ export default function HomePage() {
           <div className="lg:col-span-7">
             <QueryPanel
               hasIndexedChunks={chunks.length > 0}
+              isSampleDoc={isSampleDoc}
               queryResult={queryResult}
               onQueryResult={(res) => {
                 setQueryResult(res);

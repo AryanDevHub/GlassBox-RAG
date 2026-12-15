@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cohereRerank, embedText768, getGeminiClient, getPineconeIndex } from "@/lib/clients";
-import { attachSessionCookie, resolveServerSession } from "@/lib/session";
+import { resolveServerSession } from "@/lib/session";
+import { auditClaims } from "@/lib/verifier";
 import type {
   ChunkMetadata,
   ClaimVerification,
@@ -88,12 +89,29 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       query?: string;
+      history?: Array<{ question?: string; answer?: string }>;
     };
 
     const query = body.query?.trim() ?? "";
     if (!query) {
       return NextResponse.json({ error: "Query is required." }, { status: 400 });
     }
+
+    const recentHistory = Array.isArray(body.history)
+      ? body.history
+          .slice(-3)
+          .filter(
+            (h) =>
+              typeof h?.question === "string" &&
+              h.question.trim() &&
+              typeof h?.answer === "string" &&
+              h.answer.trim()
+          )
+          .map((h) => ({
+            question: h.question!.trim(),
+            answer: h.answer!.trim().slice(0, 600),
+          }))
+      : [];
 
     const session = resolveServerSession(req, { createIfMissing: false });
     if (!session) {
@@ -164,7 +182,7 @@ export async function POST(req: NextRequest) {
           estimatedCostUsd: 0,
         },
       };
-      return attachSessionCookie(NextResponse.json(emptyResponse), session.cookieToSet);
+      return NextResponse.json(emptyResponse);
     }
 
     // 3. Rerank Top-10 -> Top-3 via Cohere rerank-v3.5
@@ -215,10 +233,7 @@ export async function POST(req: NextRequest) {
           estimatedCostUsd: estimateCostUsd(0, 0),
         },
       };
-      return attachSessionCookie(
-        NextResponse.json(abstainedPayload),
-        session.cookieToSet
-      );
+      return NextResponse.json(abstainedPayload);
     }
 
     // 5. Grounded Answer + Claim-Level Verification (with Prompt-Injection Guardrail)
@@ -250,7 +265,17 @@ export async function POST(req: NextRequest) {
       )
       .join("\n\n---\n\n");
 
-    const prompt = `Context Passages (Untrusted Data):\n${contextBlock}\n\nQuestion: ${query}\n\nReturn the JSON object with "answer" and "claims".`;
+    const historyBlock =
+      recentHistory.length > 0
+        ? `Prior Conversation Turns (use ONLY to resolve follow-up references; all factual claims must still come strictly from Context Passages):\n${recentHistory
+            .map(
+              (turn, i) =>
+                `Turn ${i + 1} Q: ${turn.question}\nTurn ${i + 1} A: ${turn.answer}`
+            )
+            .join("\n\n")}\n\n`
+        : "";
+
+    const prompt = `${historyBlock}Context Passages (Untrusted Data):\n${contextBlock}\n\nQuestion: ${query}\n\nReturn the JSON object with "answer" and "claims".`;
 
     const llmModels = ["gemini-2.5-flash", "gemini-3.5-flash-lite"] as const;
     let llmResult: Awaited<
@@ -307,6 +332,7 @@ export async function POST(req: NextRequest) {
 
     const rawLlmText = llmResult.response.text();
     const { answer, claims } = parseStructuredLlmJson(rawLlmText);
+    const { verifiedClaims, evidenceIntegrity } = auditClaims(claims, topChunks);
     const usage = llmResult.response.usageMetadata;
     const inputTokens = usage?.promptTokenCount ?? 0;
     const outputTokens = usage?.candidatesTokenCount ?? 0;
@@ -315,7 +341,8 @@ export async function POST(req: NextRequest) {
     const payload: QueryResponse = {
       answer,
       abstained: false,
-      claims,
+      claims: verifiedClaims,
+      evidenceIntegrity,
       topChunks,
       rawRetrieval,
       telemetry: {
@@ -330,7 +357,7 @@ export async function POST(req: NextRequest) {
       },
     };
 
-    return attachSessionCookie(NextResponse.json(payload), session.cookieToSet);
+    return NextResponse.json(payload);
   } catch (error) {
     console.error("[query] Unhandled error:", error);
     return NextResponse.json(

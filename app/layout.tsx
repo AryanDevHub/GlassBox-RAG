@@ -14,12 +14,16 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#09090B] font-sans text-[#FAFAFA] antialiased selection:bg-[#F59E0B]/20 selection:text-[#FAFAFA]">
+      <body className="min-h-screen bg-[#08090B] font-sans text-[#FAFAFA] antialiased selection:bg-[#FF7138]/25 selection:text-[#FAFAFA]">
+        <div
+          aria-hidden="true"
+          className="amber-ambient-glow pointer-events-none fixed inset-0 z-0"
+        />
         <div
           aria-hidden="true"
           className="paper-grain pointer-events-none fixed inset-0 z-50"
         />
-        {children}
+        <div className="relative z-10">{children}</div>
       </body>
     </html>
   );

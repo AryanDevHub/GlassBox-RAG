@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
   Clock,
   Coins,
   Cpu,
+  Mic,
+  RotateCcw,
   Search,
   ShieldAlert,
+  Square,
   Terminal,
 } from "lucide-react";
 import { SUGGESTED_QUESTIONS } from "@/lib/sample-doc";
@@ -19,11 +22,54 @@ import { RerankDrawer } from "./RerankDrawer";
 
 interface QueryPanelProps {
   hasIndexedChunks: boolean;
+  isSampleDoc: boolean;
   queryResult: QueryResponse | null;
   onQueryResult: (result: QueryResponse) => void;
   onCitationClick: (citationIndex: number) => void;
   onSelectChunkIndex: (chunkIndex: number) => void;
 }
+
+const GENERIC_SUGGESTED_QUESTIONS = [
+  {
+    label: "Summarize key points",
+    question: "Summarize the key points from this document.",
+    isOutOfScope: false,
+  },
+  {
+    label: "List main entities & tech",
+    question: "List the main entities, policies, or technologies mentioned in this document.",
+    isOutOfScope: false,
+  },
+];
+
+interface ConversationTurn {
+  question: string;
+  answer: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  isFinal: boolean;
+  0: { transcript: string };
+}
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
 const QUERY_STEPS = [
   "Embed",
@@ -34,6 +80,7 @@ const QUERY_STEPS = [
 
 export function QueryPanel({
   hasIndexedChunks,
+  isSampleDoc,
   queryResult,
   onQueryResult,
   onCitationClick,
@@ -42,7 +89,40 @@ export function QueryPanel({
   const [query, setQuery] = useState("");
   const [isQuerying, setIsQuerying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<ConversationTurn[]>([]);
+  const [micSupported, setMicSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [autoSpeakRequestKey, setAutoSpeakRequestKey] = useState(0);
+
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const latestTranscriptRef = useRef<string>("");
+  const submittedFromVoiceRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    if (win.SpeechRecognition || win.webkitSpeechRecognition) {
+      setMicSupported(true);
+    }
+
+    return () => {
+      recognitionRef.current?.abort();
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  // Reset follow-up context if indexed document is cleared/re-indexed
+  useEffect(() => {
+    if (!hasIndexedChunks) {
+      setHistory([]);
+    }
+  }, [hasIndexedChunks]);
 
   // Keyboard shortcut: "/" or Cmd/Ctrl+K focuses the question input bar
   useEffect(() => {
@@ -66,32 +146,138 @@ export function QueryPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const runQuery = async (textToRun: string) => {
-    const trimmed = textToRun.trim();
-    if (!trimmed) return;
+  const runQuery = useCallback(
+    async (textToRun: string, options?: { fromVoice?: boolean }) => {
+      const trimmed = textToRun.trim();
+      if (!trimmed || !hasIndexedChunks) return;
 
-    setQuery(trimmed);
-    setIsQuerying(true);
-    setError(null);
+      // Abort any in-flight query and cancel active TTS
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
-    try {
-      const res = await fetch("/api/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: trimmed }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Query failed.");
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
       }
 
-      onQueryResult(data as QueryResponse);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to run query.");
-    } finally {
-      setIsQuerying(false);
+      setQuery(trimmed);
+      setIsQuerying(true);
+      setError(null);
+
+      try {
+        const res = await fetch("/api/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            query: trimmed,
+            history: history.slice(-3),
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Query failed.");
+        }
+
+        const typed = data as QueryResponse;
+        onQueryResult(typed);
+
+        if (!typed.abstained) {
+          setHistory((prev) =>
+            [...prev, { question: trimmed, answer: typed.answer }].slice(-3)
+          );
+        }
+
+        if (options?.fromVoice) {
+          setAutoSpeakRequestKey((k) => k + 1);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Failed to run query.");
+      } finally {
+        if (abortControllerRef.current === controller) {
+          setIsQuerying(false);
+        }
+      }
+    },
+    [hasIndexedChunks, history, onQueryResult]
+  );
+
+  const handleToggleMic = () => {
+    if (typeof window === "undefined") return;
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
     }
+
+    // Interrupt any active TTS playback and abort any in-flight fetch cleanly
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    abortControllerRef.current?.abort();
+    setIsQuerying(false);
+    setError(null);
+
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Ctor) return;
+
+    const recognition = new Ctor();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+
+    latestTranscriptRef.current = "";
+    submittedFromVoiceRef.current = false;
+
+    recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
+      let combined = "";
+      let hasFinal = false;
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        combined += res[0]?.transcript ?? "";
+        if (res.isFinal) hasFinal = true;
+      }
+
+      const cleaned = combined.trim();
+      latestTranscriptRef.current = cleaned;
+      setQuery(cleaned);
+
+      if (hasFinal && cleaned && !submittedFromVoiceRef.current) {
+        submittedFromVoiceRef.current = true;
+        setIsListening(false);
+        recognition.stop();
+        void runQuery(cleaned, { fromVoice: true });
+      }
+    };
+
+    recognition.onerror = (evt) => {
+      setIsListening(false);
+      if (evt.error && evt.error !== "aborted" && evt.error !== "no-speech") {
+        setError(`Voice recognition error: ${evt.error}`);
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      const pending = latestTranscriptRef.current.trim();
+      if (pending && !submittedFromVoiceRef.current) {
+        submittedFromVoiceRef.current = true;
+        void runQuery(pending, { fromVoice: true });
+      }
+    };
+
+    recognitionRef.current = recognition;
+    setIsListening(true);
+    recognition.start();
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -102,23 +288,44 @@ export function QueryPanel({
   const availableCitations = queryResult?.topChunks.map((c) => c.citationIndex) ?? [];
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-[#1F1F23] bg-[#0C0C0E]">
+    <section className="flex flex-col overflow-hidden rounded-xl border border-white/[0.09] bg-[#0D0F12]/80 backdrop-blur-md">
       {/* Panel Header */}
-      <div className="flex items-center justify-between border-b border-[#1F1F23] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
         <div className="flex items-center gap-2">
           <Terminal className="h-4 w-4 text-[#A1A1AA]" />
           <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#FAFAFA]">
             Query &amp; Glass-Box Inspector
           </h2>
         </div>
-        <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
-          Guardrail: score &lt; 0.35 → Abstain
-        </span>
+        <div className="flex items-center gap-2.5">
+          {isListening && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF7138]/40 bg-[#FF7138]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#FF9B52]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FF7138]" />
+              Listening...
+            </span>
+          )}
+          {history.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHistory([])}
+              className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#08090B] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA] transition-colors hover:border-white/[0.16] hover:text-[#FAFAFA]"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              <span>Clear Context ({history.length})</span>
+            </button>
+          )}
+          <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+            Guardrail: score &lt; 0.35 → Abstain
+          </span>
+        </div>
       </div>
 
-      {/* Query Bar + Suggested Questions */}
-      <div className="space-y-3 border-b border-[#1F1F23] p-4">
-        <form onSubmit={handleSubmit} className="flex gap-2">
+      {/* Floating Frosted Query Composer + Suggested Questions */}
+      <div className="space-y-3 border-b border-white/[0.08] p-4">
+        <form
+          onSubmit={handleSubmit}
+          className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#0D0F12]/80 p-1.5 backdrop-blur-md transition-all duration-150 focus-within:border-[#FF7138]/50 focus-within:shadow-[0_0_24px_-6px_rgba(255,113,56,0.28)]"
+        >
           <div className="relative flex-1">
             <label htmlFor="rag-query-input" className="sr-only">
               Ask a question about the indexed document
@@ -131,46 +338,89 @@ export function QueryPanel({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
-                hasIndexedChunks
+                isListening
+                  ? "Listening... speak your question"
+                  : hasIndexedChunks
                   ? "Ask a question about the indexed document..."
                   : "Index a document on the left first, then ask a question..."
               }
-              className="w-full rounded-md border border-[#1F1F23] bg-[#09090B] py-2 pl-9 pr-12 text-sm text-[#FAFAFA] placeholder-[#A1A1AA]/50 transition-colors duration-150 focus:border-[#2E2E34] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#F59E0B]"
+              className="w-full rounded-lg bg-transparent py-2 pl-9 pr-12 text-sm text-[#FAFAFA] placeholder-[#A1A1AA]/50 focus:outline-none"
             />
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[#1F1F23] bg-[#0C0C0E] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA] sm:inline-block">
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-white/[0.09] bg-[#08090B] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA] sm:inline-block">
               /
             </kbd>
           </div>
+
+          {micSupported && (
+            <div className="relative flex items-center justify-center">
+              {isListening && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="amber-pulse-ring pointer-events-none absolute h-9 w-9 rounded-full border border-[#FF7138]/70"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="amber-pulse-ring-delayed pointer-events-none absolute h-9 w-9 rounded-full border border-[#FF9B52]/50"
+                  />
+                </>
+              )}
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                disabled={!hasIndexedChunks}
+                onClick={handleToggleMic}
+                aria-label={isListening ? "Stop listening" : "Ask by voice"}
+                title={isListening ? "Stop listening" : "Ask by voice"}
+                className={`relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
+                  isListening
+                    ? "border-[#FF9B52] bg-[radial-gradient(circle_at_center,#FF9B52_0%,#FF7138_100%)] text-[#08090B] shadow-[0_0_20px_rgba(255,113,56,0.45)]"
+                    : "border-white/[0.12] bg-white/[0.05] text-[#FF9B52] hover:border-[#FF9B52]/50 hover:bg-white/[0.1] hover:shadow-[0_0_16px_-4px_rgba(255,155,82,0.35)]"
+                }`}
+              >
+                {isListening ? (
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+              </motion.button>
+            </div>
+          )}
+
           <motion.button
             type="submit"
             whileTap={{ scale: 0.98 }}
             disabled={isQuerying || !query.trim() || !hasIndexedChunks}
-            className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#FAFAFA] bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-[#09090B] transition-colors duration-150 hover:bg-[#FAFAFA]/90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#FAFAFA] bg-[#FAFAFA] px-4 text-xs font-semibold text-[#08090B] transition-colors duration-150 hover:bg-[#FAFAFA]/90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isQuerying ? "Inspecting..." : "Ask"}
           </motion.button>
         </form>
 
-        {/* Suggested Questions */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] font-medium text-[#A1A1AA]">Try:</span>
-          {SUGGESTED_QUESTIONS.map((item) => (
-            <motion.button
-              key={item.label}
-              type="button"
-              whileTap={{ scale: 0.98 }}
-              disabled={!hasIndexedChunks || isQuerying}
-              onClick={() => void runQuery(item.question)}
-              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
-                item.isOutOfScope
-                  ? "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B] hover:bg-[#F59E0B]/15"
-                  : "border-[#1F1F23] bg-[#09090B] text-[#A1A1AA] hover:border-[#2E2E34] hover:bg-[#121215] hover:text-[#FAFAFA]"
-              }`}
-            >
-              {item.label}
-            </motion.button>
-          ))}
-        </div>
+        {/* Context-Aware Suggested Questions */}
+        {hasIndexedChunks && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-medium text-[#A1A1AA]">Try:</span>
+            {(isSampleDoc ? SUGGESTED_QUESTIONS : GENERIC_SUGGESTED_QUESTIONS).map(
+              (item) => (
+                <motion.button
+                  key={item.label}
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  disabled={isQuerying}
+                  onClick={() => void runQuery(item.question)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
+                    item.isOutOfScope
+                      ? "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B] hover:bg-[#F59E0B]/15"
+                      : "border-[#1F1F23] bg-[#09090B] text-[#A1A1AA] hover:border-[#2E2E34] hover:bg-[#121215] hover:text-[#FAFAFA]"
+                  }`}
+                >
+                  {item.label}
+                </motion.button>
+              )
+            )}
+          </div>
+        )}
 
         {error && (
           <div
@@ -191,9 +441,9 @@ export function QueryPanel({
               Ready for Retrieval &amp; Rerank Inspection
             </p>
             <p className="mt-1 max-w-sm text-[11px] text-[#A1A1AA]/60">
-              Press <span className="font-mono text-[#FAFAFA]">/</span> to focus
-              and inspect Pinecone Top-10 cosine retrieval, Cohere v3.5 Top-3
-              reranking, claim verification, and per-stage latency.
+              Press <span className="font-mono text-[#FAFAFA]">/</span> to type
+              or use the microphone to inspect Pinecone Top-10 retrieval, Cohere
+              v3.5 Top-3 reranking, and deterministic claim verification.
             </p>
           </div>
         )}
@@ -234,18 +484,22 @@ export function QueryPanel({
                 )}
               </div>
             ) : (
-              <div className="rounded-xl border border-[#1F1F23] bg-[#09090B] p-4">
+              <div className="rounded-xl border border-white/[0.08] bg-[#0D0F12] p-4">
                 <AnswerRenderer
                   markdown={queryResult.answer}
                   claims={queryResult.claims}
+                  evidenceIntegrity={queryResult.evidenceIntegrity}
                   onCitationClick={onCitationClick}
                   availableCitations={availableCitations}
+                  autoSpeak={autoSpeak}
+                  onToggleAutoSpeak={() => setAutoSpeak((prev) => !prev)}
+                  autoSpeakRequestKey={autoSpeakRequestKey}
                 />
               </div>
             )}
 
             {/* Telemetry Strip */}
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1F1F23] bg-[#09090B] p-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#0D0F12] p-3 sm:grid-cols-4">
               <div className="flex items-center gap-2">
                 <Clock className="h-3.5 w-3.5 text-[#F59E0B]" />
                 <div>
@@ -299,6 +553,7 @@ export function QueryPanel({
             <RerankDrawer
               rawRetrieval={queryResult.rawRetrieval}
               topChunks={queryResult.topChunks}
+              abstained={queryResult.abstained}
               onSelectChunkIndex={onSelectChunkIndex}
             />
           </motion.div>

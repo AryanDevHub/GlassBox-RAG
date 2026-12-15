@@ -13,10 +13,10 @@ interface PipelineStepperProps {
  */
 export function PipelineStepper({ steps, statusLabel }: PipelineStepperProps) {
   return (
-    <div className="space-y-2.5 rounded-lg border border-[#1F1F23] bg-[#0C0C0E] p-3">
+    <div className="space-y-2.5 rounded-lg border border-white/[0.08] bg-[#0D0F12] p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-[#FAFAFA]">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F59E0B]" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF9B52]" />
           <span>{statusLabel}</span>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-wider text-[#A1A1AA]">
@@ -28,9 +28,9 @@ export function PipelineStepper({ steps, statusLabel }: PipelineStepperProps) {
         {steps.map((label, idx) => (
           <div
             key={label}
-            className="flex items-center gap-2 rounded-md border border-[#1F1F23] bg-[#09090B] px-2.5 py-1.5 text-[#A1A1AA]"
+            className="flex items-center gap-2 rounded-md border border-white/[0.08] bg-[#08090B] px-2.5 py-1.5 text-[#A1A1AA]"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[#2E2E34] font-mono text-[10px] tabular-nums text-[#F59E0B]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/[0.12] font-mono text-[10px] tabular-nums text-[#FF9B52]">
               {idx + 1}
             </span>
             <span className="truncate font-mono text-[11px]">{label}</span>
