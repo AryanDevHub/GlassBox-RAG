@@ -1,6 +1,6 @@
 # GlassBox RAG — Transparent Retrieval & Rerank Workspace
 
-> **[Live Demo](https://glass-box-rag-h7gi.vercel.app/)** | **[Candidate Resume]([PASTE_RESUME_URL])**
+> **[Live Demo](https://glass-box-rag-h7gi.vercel.app/)** | **[Candidate Resume](https://drive.google.com/file/d/1OmEeBEuXFYH4TQAnum3VKCaaXTZeRZZl/view?usp=sharing)**
 
 GlassBox RAG is an inspectable Retrieval-Augmented Generation web app built with Next.js App Router, TypeScript, and Tailwind CSS. Rather than hiding retrieval behind a single chat response, it exposes every pipeline stage: section-aware chunking, hybrid Pinecone + BM25 search, Cohere reranking with rank deltas, deterministic quote verification, abstention guardrails, and per-query latency and cost telemetry.
 
