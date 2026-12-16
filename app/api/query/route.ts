@@ -174,7 +174,7 @@ async function planQuery(
         })\n\n`
       : "";
 
-    const plannerModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"] as const;
+    const plannerModels = ["gemini-2.5-flash", "gemini-2.0-flash"] as const;
     for (const plannerModel of plannerModels) {
       try {
         const plannerPromise = withGeminiKeyRotation(async (genAI) => {
@@ -211,12 +211,14 @@ async function planQuery(
         const msg =
           modelErr instanceof Error ? modelErr.message.toLowerCase() : "";
         const shouldFallback =
-          plannerModel === "gemini-3.5-flash-lite" &&
+          plannerModel !== plannerModels[plannerModels.length - 1] &&
           (msg.includes("503") ||
             msg.includes("unavailable") ||
             msg.includes("high demand") ||
             msg.includes("timeout") ||
             msg.includes("timed out") ||
+            msg.includes("429") ||
+            msg.includes("quota") ||
             msg.includes("404") ||
             msg.includes("not found") ||
             msg.includes("no longer available"));
@@ -793,7 +795,11 @@ export async function POST(req: NextRequest) {
       discoveryPassagesBlock || contextBlock
     }\n\nQuestion: ${query}\n\nReturn the JSON object.`;
 
-    const llmModels = ["gemini-2.5-flash", "gemini-3.5-flash-lite"] as const;
+    const llmModels = [
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+      "gemini-3.5-flash-lite",
+    ] as const;
     let llmResult: {
       response: {
         text: () => string;
@@ -839,12 +845,15 @@ export async function POST(req: NextRequest) {
           }
 
           const shouldFallback =
-            modelName === llmModels[0] &&
+            modelName !== llmModels[llmModels.length - 1] &&
             (msg.includes("503") ||
               msg.includes("unavailable") ||
               msg.includes("high demand") ||
               msg.includes("timeout") ||
               msg.includes("timed out") ||
+              msg.includes("429") ||
+              msg.includes("quota") ||
+              msg.includes("too many requests") ||
               msg.includes("404") ||
               msg.includes("not found") ||
               msg.includes("no longer available"));
