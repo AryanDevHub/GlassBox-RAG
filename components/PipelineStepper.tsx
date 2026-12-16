@@ -13,7 +13,7 @@ interface PipelineStepperProps {
  */
 export function PipelineStepper({ steps, statusLabel }: PipelineStepperProps) {
   return (
-    <div className="space-y-2.5 rounded-lg border border-white/[0.09] bg-zinc-900/55 p-3 ring-1 ring-inset ring-white/[0.08] backdrop-blur-xl">
+    <div className="gb-glass-elevated space-y-2.5 rounded-xl p-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-zinc-100">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF9B52]" />

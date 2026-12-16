@@ -60,6 +60,36 @@ export interface EvidenceIntegrity {
   citationCoveragePct: number;
 }
 
+export interface QueryStageTimings {
+  plannerMs: number;
+  embeddingMs: number;
+  denseRetrievalMs: number;
+  corpusFetchMs: number;
+  bm25ComputeMs: number;
+  fusionMs: number;
+  retrieveMs: number;
+  rerankMs: number;
+  contextAssemblyMs: number;
+  synthesisMs: number;
+  verificationMs: number;
+  totalMs: number;
+}
+
+export interface QueryDiagnostics {
+  plannerModel?: string;
+  plannerSkipped?: boolean;
+  plannerFallbackUsed?: boolean;
+  llmModel?: string;
+  retryCount: number;
+  bm25CacheHit?: boolean;
+  usedFullCorpusBm25?: boolean;
+  degradedToDenseUnion?: boolean;
+  denseCandidateCount?: number;
+  fusedCandidateCount?: number;
+  timeoutStage?: string;
+  failureCategory?: string;
+}
+
 export interface QueryTelemetry {
   embedMs: number;
   retrieveMs: number;
@@ -69,6 +99,8 @@ export interface QueryTelemetry {
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
+  stages?: QueryStageTimings;
+  diagnostics?: QueryDiagnostics;
 }
 
 export interface DocumentMeta {
@@ -125,10 +157,22 @@ export interface CitationRecord {
   expandedText?: string;
 }
 
+export interface DocumentExploration {
+  summary: string;
+  suggestedQuestions: string[];
+}
+
+export interface RetrievalThresholds {
+  abstention: number;
+  highConfidence: number;
+}
+
 export interface QueryResponse {
   answer: string;
   abstained: boolean;
   abstentionReason?: string;
+  exploration?: DocumentExploration;
+  thresholds?: RetrievalThresholds;
   normalizedQuery?: string;
   confidenceTier?: "high" | "moderate" | "low";
   queryPlan?: QueryPlan;

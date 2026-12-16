@@ -247,7 +247,12 @@ export async function batchEmbedTexts768(texts: string[]): Promise<number[][]> {
         } catch (err) {
           lastError = err;
           const msg = err instanceof Error ? err.message.toLowerCase() : "";
-          const isTransient = msg.includes("503") || msg.includes("unavailable");
+          const isTransient =
+            msg.includes("503") ||
+            msg.includes("unavailable") ||
+            msg.includes("fetch failed") ||
+            msg.includes("econnreset") ||
+            msg.includes("etimedout");
 
           if (isTransient && attempt < BACKOFF_MS.length) {
             await new Promise((r) => setTimeout(r, BACKOFF_MS[attempt]));
@@ -301,6 +306,7 @@ export async function cohereRerank(params: {
 
   const response = await fetch("https://api.cohere.com/v2/rerank", {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",

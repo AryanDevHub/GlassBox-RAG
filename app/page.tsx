@@ -73,9 +73,16 @@ export default function HomePage() {
     setHighlightPulseKey((k) => k + 1);
   };
 
-  const handleCitationClick = (citationIndex: number) => {
-    if (!queryResult) return;
-    const match = queryResult.topChunks.find(
+  const handleCitationClick = (
+    citationIndex: number,
+    turnResponse?: QueryResponse
+  ) => {
+    const targetResponse = turnResponse ?? queryResult;
+    if (!targetResponse) return;
+    if (turnResponse && turnResponse !== queryResult) {
+      setQueryResult(turnResponse);
+    }
+    const match = targetResponse.topChunks.find(
       (c) => c.citationIndex === citationIndex
     );
     if (match) {

@@ -99,6 +99,9 @@ export function EvidenceInspector({
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#F5F5F5]">
             Evidence Inspector
           </h2>
+          <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-[#969BA5]">
+            Source Passage
+          </span>
         </div>
         <button
           type="button"
@@ -146,7 +149,7 @@ export function EvidenceInspector({
           </div>
 
           {activeChunk && (
-            <div className="space-y-3 rounded-xl border border-white/[0.09] bg-[#191B21]/65 p-3.5">
+            <div className="gb-glass-elevated space-y-3 rounded-xl p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="truncate font-mono text-[10px] uppercase tracking-wider text-[#FF9B52]">
@@ -161,7 +164,7 @@ export function EvidenceInspector({
                 </span>
               </div>
 
-              <div className="max-h-72 overflow-y-auto rounded-lg border border-white/[0.08] bg-[#08090B]/75 p-3 font-mono text-[11px] leading-relaxed text-[#F5F5F5]/90 whitespace-pre-wrap">
+              <div className="gb-glass-reading max-h-72 overflow-y-auto rounded-lg p-3 font-mono text-[11px] leading-relaxed text-[#F5F5F5]/95 whitespace-pre-wrap">
                 {renderHighlightedPassage(displayText, matchingQuotes)}
               </div>
 

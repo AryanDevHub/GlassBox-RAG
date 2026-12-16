@@ -10,6 +10,13 @@ import { auditClaims, verifyClaimIntegrity } from "../lib/verifier";
 import { rankBm25, reciprocalRankFusion } from "../lib/hybrid";
 import { buildExpandedContext, mergeOverlappingChunks } from "../lib/expander";
 import { getGeminiApiKeys, withGeminiKeyRotation } from "../lib/clients";
+import {
+  clearBm25Cache,
+  getOrPopulateBm25Index,
+  invalidateBm25Cache,
+  scoreBm25Index,
+} from "../lib/bm25-cache";
+import { shouldRunQueryPlanner } from "../lib/planner-policy";
 import type {
   ChunkMetadata,
   ClaimVerification,
@@ -338,4 +345,90 @@ test("withGeminiKeyRotation rotates across GEMINI_API_KEYS on 429 and retries", 
       process.env.GEMINI_API_KEYS = prevKeys;
     }
   }
+});
+
+test("BM25 cache deduplicates concurrent fetches, serves hits, invalidates, and never caches failures", async () => {
+  clearBm25Cache();
+  const sampleCorpus: RawRetrievalChunk[] = [
+    {
+      id: "ns1-chunk-0",
+      rawRank: 1,
+      cosineScore: 0,
+      metadata: {
+        source: "sla.md",
+        title: "SLA",
+        section: "Uptime",
+        sections: ["Uptime"],
+        position: "0%–50%",
+        chunkIndex: 0,
+        text: "AetherCloud guarantees 99.99% monthly uptime for Enterprise clusters.",
+      },
+    },
+  ];
+
+  // 1. Failed fetch must not be cached
+  const failRes = await getOrPopulateBm25Index("ns-fail", async () => {
+    throw new Error("Transient Pinecone failure");
+  });
+  assert.equal(failRes.index, null);
+  assert.equal(failRes.cacheHit, false);
+
+  // 2. Concurrent misses deduplicate into 1 fetch
+  let fetchCount = 0;
+  const [r1, r2] = await Promise.all([
+    getOrPopulateBm25Index("ns-v1", async () => {
+      fetchCount += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return sampleCorpus;
+    }),
+    getOrPopulateBm25Index("ns-v1", async () => {
+      fetchCount += 1;
+      return sampleCorpus;
+    }),
+  ]);
+  assert.equal(fetchCount, 1, "Expected concurrent cache misses to share one fetch");
+  assert.equal(r1.cacheHit, false);
+  assert.ok(r1.index && r2.index);
+
+  // 3. Subsequent call is a cache hit with 0ms fetch and valid BM25 scoring
+  const r3 = await getOrPopulateBm25Index("ns-v1", async () => {
+    fetchCount += 1;
+    return sampleCorpus;
+  });
+  assert.equal(r3.cacheHit, true);
+  assert.equal(r3.corpusFetchMs, 0);
+  assert.equal(fetchCount, 1);
+  assert.equal(scoreBm25Index(["99.99% uptime"], r3.index!).length, 1);
+
+  // 4. Invalidation forces re-fetch
+  invalidateBm25Cache("ns-v1");
+  const r4 = await getOrPopulateBm25Index("ns-v1", async () => {
+    fetchCount += 1;
+    return sampleCorpus;
+  });
+  assert.equal(r4.cacheHit, false);
+  assert.equal(fetchCount, 2);
+});
+
+test("shouldRunQueryPlanner skips simple lookups and runs for follow-ups and multi-hop queries", () => {
+  const simple = shouldRunQueryPlanner("What is the monthly uptime SLA percentage?", []);
+  assert.equal(simple.shouldRun, false);
+  assert.equal(simple.reason, "confident_simple_lookup");
+
+  const followUp = shouldRunQueryPlanner("What are the exceptions to that?", [
+    { question: "What is the SLA?", answer: "99.99%" },
+  ]);
+  assert.equal(followUp.shouldRun, true);
+  assert.equal(followUp.inferredIntent, "follow_up");
+
+  const comparison = shouldRunQueryPlanner(
+    "Compare Enterprise tier and Standard tier response times.",
+    []
+  );
+  assert.equal(comparison.shouldRun, true);
+  assert.equal(comparison.reason, "complex_or_multihop");
+
+  const meta = shouldRunQueryPlanner("How many pages are in this PDF?", []);
+  assert.equal(meta.shouldRun, false);
+  assert.equal(meta.inferredIntent, "metadata");
 });

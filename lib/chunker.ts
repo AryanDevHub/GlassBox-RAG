@@ -15,7 +15,7 @@ interface SectionSpan {
  * so every chunk can be tagged with the nearest preceding section title.
  */
 function extractSectionSpans(text: string): SectionSpan[] {
-  const spans: SectionSpan[] = [{ heading: "Document Overview", start: 0 }];
+  const spans: SectionSpan[] = [{ heading: "Opening Passage", start: 0 }];
   const lines = text.split("\n");
   let offset = 0;
 
@@ -39,7 +39,7 @@ function extractSectionSpans(text: string): SectionSpan[] {
 }
 
 function findSectionAtOffset(spans: SectionSpan[], offset: number): string {
-  let current = spans[0]?.heading ?? "Document Overview";
+  let current = spans[0]?.heading ?? "Opening Passage";
   for (const span of spans) {
     if (span.start <= offset) {
       current = span.heading;

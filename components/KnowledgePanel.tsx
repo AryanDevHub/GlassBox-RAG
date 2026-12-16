@@ -520,7 +520,7 @@ export function KnowledgePanel({
         </div>
 
         {chunks.length > 0 ? (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-[#191B21]/75 px-3 py-2.5">
+          <div className="gb-glass-elevated flex items-center justify-between gap-2 rounded-xl px-3 py-2.5">
             <div className="min-w-0">
               <div className="truncate text-xs font-medium text-[#F5F5F5]">
                 {chunks[0]?.title || title}
@@ -540,7 +540,7 @@ export function KnowledgePanel({
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10B981]" />
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-white/[0.09] bg-[#191B21]/35 px-3 py-2 text-[11px] text-[#969BA5]">
+          <div className="rounded-xl border border-dashed border-white/[0.14] bg-white/[0.04] px-3 py-2 text-[11px] text-[#969BA5] backdrop-blur-md">
             0 files indexed. Use <span className="text-[#F5F5F5]">Load Sample Doc</span> or drop a file below.
           </div>
         )}
@@ -703,6 +703,9 @@ export function KnowledgePanel({
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
             Source Inspector ({chunks.length})
           </span>
+          <span className="hidden rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-[#969BA5] sm:inline">
+            Verbatim Chunks
+          </span>
           {topChunks.length > 0 && (
             <div className="inline-flex rounded-md border border-white/[0.09] bg-zinc-950/60 p-0.5 font-mono text-[10px] ring-1 ring-inset ring-white/[0.08]">
               <button
@@ -765,10 +768,10 @@ export function KnowledgePanel({
                 }}
                 className={`rounded-lg border p-3 ring-1 ring-inset transition-colors duration-150 ${
                   isHighlighted
-                    ? "border-white/[0.16] border-l-2 border-l-[#FF7138] bg-zinc-800/65 ring-white/10"
+                    ? "border-[#FF7138]/55 border-l-2 border-l-[#FF7138] bg-[#15131c]/90 ring-[#FF9B52]/25 shadow-[0_0_24px_-8px_rgba(255,113,56,0.4)]"
                     : cited
-                    ? "border-white/[0.12] bg-zinc-900/55 ring-white/[0.08] hover:bg-zinc-800/55"
-                    : "border-white/[0.09] bg-zinc-900/45 ring-white/[0.06] hover:border-white/[0.15] hover:bg-zinc-900/65"
+                    ? "gb-glass-reading border-white/[0.15] ring-white/[0.08] hover:border-white/[0.22]"
+                    : "gb-glass-reading border-white/[0.09] ring-white/[0.06] hover:border-white/[0.16]"
                 }`}
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">

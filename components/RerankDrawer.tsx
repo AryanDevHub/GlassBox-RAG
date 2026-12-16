@@ -17,6 +17,7 @@ interface RerankDrawerProps {
   rawRetrieval: RawRetrievalChunk[];
   topChunks: RerankedChunk[];
   abstained?: boolean;
+  abstentionThreshold?: number;
   onSelectChunkIndex: (chunkIndex: number) => void;
 }
 
@@ -25,11 +26,12 @@ const SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
 function buildRetrievalAutopsy(
   rawRetrieval: RawRetrievalChunk[],
   topChunks: RerankedChunk[],
-  abstained: boolean
+  abstained: boolean,
+  abstentionThreshold = 0.15
 ): string {
   const topScore = topChunks[0]?.relevanceScore ?? 0;
   if (abstained) {
-    return `Top relevance score ${topScore.toFixed(4)} < 0.15 threshold — Low source match fallback triggered.`;
+    return `Top relevance score ${topScore.toFixed(4)} < ${abstentionThreshold} threshold — Abstained to prevent unsupported answers.`;
   }
 
   const topCount = topChunks.length || 5;
@@ -63,6 +65,7 @@ export function RerankDrawer({
   rawRetrieval,
   topChunks,
   abstained = false,
+  abstentionThreshold = 0.15,
   onSelectChunkIndex,
 }: RerankDrawerProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -74,10 +77,15 @@ export function RerankDrawer({
     rerankMap.set(item.id, item);
   }
 
-  const autopsySummary = buildRetrievalAutopsy(rawRetrieval, topChunks, abstained);
+  const autopsySummary = buildRetrievalAutopsy(
+    rawRetrieval,
+    topChunks,
+    abstained,
+    abstentionThreshold
+  );
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-zinc-900/55 ring-1 ring-inset ring-white/[0.08] backdrop-blur-xl">
+    <div className="gb-glass-elevated overflow-hidden rounded-xl">
       <motion.button
         type="button"
         aria-expanded={isOpen}

@@ -61,11 +61,11 @@ export function Header({
   const anyVerified = hasVerifiedIngest || hasVerifiedQuery;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.09] bg-[#111318]/75 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-white/[0.16] bg-[#16121e]/50 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_14px_44px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.16)]">
       <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
         {/* Brand Identity */}
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#FF7138]/30 bg-[#08090B] shadow-[0_0_20px_-6px_rgba(255,113,56,0.35)] ring-1 ring-inset ring-white/10">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#FF9B52]/40 bg-[#08090B]/90 shadow-[0_0_26px_-4px_rgba(255,113,56,0.5)] ring-1 ring-inset ring-white/20">
             <img
               src="/logo.jpg"
               alt="GlassBox logo"
@@ -91,7 +91,7 @@ export function Header({
         <div className="flex items-center gap-2.5 sm:gap-3">
           <nav
             aria-label="Workspace panels"
-            className="flex items-center gap-1 rounded-xl border border-white/[0.09] bg-[#191B21]/60 p-1"
+            className="flex items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.05] p-1 backdrop-blur-xl ring-1 ring-inset ring-white/[0.08]"
           >
             <button
               type="button"
@@ -140,7 +140,7 @@ export function Header({
               type="button"
               onClick={() => setStatusOpen((prev) => !prev)}
               aria-expanded={statusOpen}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#191B21]/75 px-2.5 py-1.5 font-mono text-[11px] text-[#F5F5F5] transition-colors duration-150 hover:border-white/[0.18]"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/[0.13] bg-white/[0.06] px-2.5 py-1.5 font-mono text-[11px] text-[#F5F5F5] backdrop-blur-xl ring-1 ring-inset ring-white/[0.08] transition-colors duration-150 hover:border-[#FF9B52]/40 hover:bg-white/[0.1]"
             >
               <span
                 className={`h-2 w-2 rounded-full ${

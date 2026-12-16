@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { chunkDocument } from "@/lib/chunker";
+import { invalidateBm25Cache } from "@/lib/bm25-cache";
 import {
   batchEmbedTexts768,
   getPineconeIndex,
@@ -432,7 +433,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Clean up previous versioned namespace asynchronously AFTER upsert succeeds
+    if (appendMode) {
+      invalidateBm25Cache(targetNamespace);
+    }
     if (previousNamespace && previousNamespace !== targetNamespace) {
+      invalidateBm25Cache(previousNamespace);
       void cleanupPreviousNamespace(index, previousNamespace);
     }
 

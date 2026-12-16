@@ -28,7 +28,7 @@ interface QueryPanelProps {
   documentMeta?: DocumentMeta | null;
   queryResult: QueryResponse | null;
   onQueryResult: (result: QueryResponse) => void;
-  onCitationClick: (citationIndex: number) => void;
+  onCitationClick: (citationIndex: number, turnResponse?: QueryResponse) => void;
   onSelectChunkIndex: (chunkIndex: number) => void;
   onQuickLoadSample?: () => void;
   onOpenKnowledgeBase?: () => void;
@@ -361,10 +361,10 @@ export function QueryPanel({
   const composerForm = (
     <form
       onSubmit={handleSubmit}
-      className={`flex items-center gap-2 rounded-2xl border bg-[#191B21]/90 p-2 backdrop-blur-xl ring-1 ring-inset ring-white/[0.1] shadow-[0_20px_48px_rgba(0,0,0,0.55)] transition-all duration-150 ${
+      className={`gb-glass-elevated flex items-center gap-2 rounded-2xl p-2 transition-all duration-200 ${
         isQuerying
-          ? "border-[#FF7138]/55 shadow-[0_0_28px_-6px_rgba(255,113,56,0.3)]"
-          : "border-white/[0.14] hover:border-white/[0.22] focus-within:border-[#FF7138]/70 focus-within:shadow-[0_0_32px_-6px_rgba(255,113,56,0.38)]"
+          ? "border-[#FF7138]/65 shadow-[0_0_36px_-6px_rgba(255,113,56,0.42)]"
+          : "hover:border-white/[0.26] focus-within:border-[#FF9B52]/75 focus-within:shadow-[0_0_40px_-6px_rgba(255,113,56,0.45)]"
       }`}
     >
       <div className="pl-0.5">
@@ -462,14 +462,20 @@ export function QueryPanel({
         {turns.length === 0 && !isQuerying ? (
           /* Centered Breathing Empty State */
           <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center py-6 text-center sm:py-8">
-            {/* Restrained GlassBox Cube Emblem */}
-            <div className="mb-4 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl border border-[#FF7138]/35 bg-[#191B21]/80 shadow-[0_0_28px_-6px_rgba(255,113,56,0.45)] ring-1 ring-inset ring-white/10">
-              <img
-                src="/logo.jpg"
-                alt=""
+            {/* Restrained GlassBox Cube Emblem with Amber Aurora Halo */}
+            <div className="relative mb-5 flex items-center justify-center">
+              <div
                 aria-hidden="true"
-                className="h-full w-full scale-125 object-cover"
+                className="pointer-events-none absolute h-24 w-24 rounded-full bg-[radial-gradient(circle,rgba(255,113,56,0.38)_0%,rgba(245,158,11,0.16)_45%,transparent_72%)] blur-xl"
               />
+              <div className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-[#FF9B52]/45 bg-[#111318]/80 shadow-[0_0_34px_-4px_rgba(255,113,56,0.55)] ring-1 ring-inset ring-white/25 backdrop-blur-xl">
+                <img
+                  src="/logo.jpg"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-full w-full scale-125 object-cover"
+                />
+              </div>
             </div>
 
             <h3 className="text-2xl font-semibold tracking-[-0.03em] text-[#F5F5F5] sm:text-3xl">
@@ -544,10 +550,10 @@ export function QueryPanel({
                       whileTap={{ scale: 0.99 }}
                       disabled={isQuerying}
                       onClick={() => void runQuery(item.question)}
-                      className={`group flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
+                      className={`group flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs backdrop-blur-xl ring-1 ring-inset transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
                         item.isOutOfScope
-                          ? "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B]/60"
-                          : "border-white/[0.09] bg-[#191B21]/60 text-[#F5F5F5] hover:border-[#FF7138]/40 hover:bg-[#191B21]"
+                          ? "border-[#F59E0B]/35 bg-[#F59E0B]/12 text-[#FBBF24] ring-[#F59E0B]/20 hover:border-[#F59E0B]/70"
+                          : "border-white/[0.13] bg-white/[0.05] text-[#F5F5F5] ring-white/[0.1] hover:border-[#FF9B52]/50 hover:bg-white/[0.09] hover:shadow-[0_10px_28px_-8px_rgba(255,113,56,0.3)]"
                       }`}
                     >
                       <span className="line-clamp-2">{item.question}</span>
@@ -588,56 +594,123 @@ export function QueryPanel({
                       )}
                     </div>
 
-                    {/* Conversational Grounded Answer (with Tiered Confidence Badges) */}
-                    <div className="space-y-2.5 rounded-2xl border border-white/[0.09] bg-[#191B21]/55 p-4">
-                      {(turn.response.abstained ||
-                        turn.response.confidenceTier === "moderate") && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-2 text-[11px] text-[#F59E0B]">
-                          <div className="flex items-center gap-1.5 font-medium">
-                            {turn.response.abstained ? (
-                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                            ) : (
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            )}
-                            <span>
-                              {turn.response.abstained
-                                ? "Low Source Match"
-                                : "Moderate Retrieval Confidence"}
+                    {/* Grounded Answer OR Clear Abstention + Separate Document Discovery */}
+                    {turn.response.abstained ? (
+                      <div className="space-y-3">
+                        <div className="gb-glass-reading rounded-2xl border-[#F59E0B]/40 bg-[#F59E0B]/[0.08] p-4 sm:p-5">
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[#F59E0B]">
+                              <ShieldAlert className="h-4 w-4 shrink-0" />
+                              <h3 className="text-sm font-semibold tracking-[-0.02em]">
+                                Unable to Answer from Indexed Documents
+                              </h3>
+                            </div>
+                            <span className="rounded-md border border-[#F59E0B]/35 bg-[#F59E0B]/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#F59E0B]">
+                              Abstained
                             </span>
                           </div>
-                          {turn.response.abstentionReason ? (
-                            <span className="font-mono text-[10px] tabular-nums text-[#F59E0B]/85">
-                              {turn.response.abstentionReason}
-                            </span>
-                          ) : turn.response.topChunks[0] ? (
-                            <span className="font-mono text-[10px] tabular-nums text-[#F59E0B]/85">
-                              Top rerank score:{" "}
-                              {turn.response.topChunks[0].relevanceScore.toFixed(
-                                3
-                              )}
-                            </span>
-                          ) : null}
+                          <p className="text-[13.5px] leading-relaxed text-[#F5F5F5]/90">
+                            {turn.response.answer}
+                          </p>
+                          {turn.response.abstentionReason && (
+                            <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/30 bg-[#08090B]/80 px-3 py-2 font-mono text-[11px] tabular-nums text-[#F59E0B]">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>{turn.response.abstentionReason}</span>
+                            </div>
+                          )}
                         </div>
-                      )}
 
-                      <AnswerRenderer
-                        markdown={turn.response.answer}
-                        claims={turn.response.claims}
-                        evidenceIntegrity={turn.response.evidenceIntegrity}
-                        onCitationClick={onCitationClick}
-                        availableCitations={turnCitations}
-                        autoSpeak={autoSpeak}
-                        onToggleAutoSpeak={() =>
-                          setAutoSpeak((prev) => !prev)
-                        }
-                        autoSpeakRequestKey={
-                          isLatest ? autoSpeakRequestKey : 0
-                        }
-                        onSpeakingChange={
-                          isLatest ? setIsSpeaking : undefined
-                        }
-                      />
-                    </div>
+                        {turn.response.exploration &&
+                          (turn.response.exploration.summary ||
+                            turn.response.exploration.suggestedQuestions.length > 0) && (
+                            <div className="gb-glass-elevated space-y-3 rounded-2xl p-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+                                <span className="text-xs font-semibold tracking-[-0.01em] text-[#F5F5F5]">
+                                  Explore this document
+                                </span>
+                                <span className="rounded-md border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] text-[#969BA5]">
+                                  Document Discovery · Not a Verified Answer
+                                </span>
+                              </div>
+
+                              {turn.response.exploration.summary && (
+                                <p className="text-xs leading-relaxed text-[#969BA5]">
+                                  {turn.response.exploration.summary}
+                                </p>
+                              )}
+
+                              {turn.response.exploration.suggestedQuestions.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {turn.response.exploration.suggestedQuestions.map(
+                                    (q) => (
+                                      <button
+                                        key={q}
+                                        type="button"
+                                        disabled={isQuerying}
+                                        onClick={() => void runQuery(q)}
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.05] px-3 py-1.5 text-left text-[11px] text-[#F5F5F5] transition-colors hover:border-[#FF9B52]/50 hover:bg-white/[0.09] disabled:opacity-40"
+                                      >
+                                        <span>{q}</span>
+                                        <ArrowRight className="h-3 w-3 shrink-0 text-[#FF9B52]" />
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                      </div>
+                    ) : (
+                      <div className="gb-glass-reading space-y-2.5 rounded-2xl p-4 sm:p-5">
+                        {turn.response.confidenceTier === "moderate" && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-2 text-[11px] text-[#F59E0B]">
+                            <div className="flex items-center gap-1.5 font-medium">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>Moderate Retrieval Confidence</span>
+                            </div>
+                            {turn.response.topChunks[0] && (
+                              <span className="font-mono text-[10px] tabular-nums text-[#F59E0B]/85">
+                                Top rerank score:{" "}
+                                {turn.response.topChunks[0].relevanceScore.toFixed(
+                                  3
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {turn.response.evidenceIntegrity &&
+                          turn.response.evidenceIntegrity.totalClaims > 0 &&
+                          turn.response.evidenceIntegrity.supportedCount === 0 && (
+                            <div className="flex items-center gap-2 rounded-xl border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#EF4444]">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                No claims were deterministically matched to verbatim quotes—inspect the Evidence panel before relying on this answer.
+                              </span>
+                            </div>
+                          )}
+
+                        <AnswerRenderer
+                          markdown={turn.response.answer}
+                          claims={turn.response.claims}
+                          evidenceIntegrity={turn.response.evidenceIntegrity}
+                          onCitationClick={(idx) =>
+                            onCitationClick(idx, turn.response)
+                          }
+                          availableCitations={turnCitations}
+                          autoSpeak={autoSpeak}
+                          onToggleAutoSpeak={() =>
+                            setAutoSpeak((prev) => !prev)
+                          }
+                          autoSpeakRequestKey={
+                            isLatest ? autoSpeakRequestKey : 0
+                          }
+                          onSpeakingChange={
+                            isLatest ? setIsSpeaking : undefined
+                          }
+                        />
+                      </div>
+                    )}
                   </motion.div>
                 );
               })}
@@ -654,7 +727,7 @@ export function QueryPanel({
               {/* Telemetry & Rerank Drawer for the Latest Turn */}
               {latestTurn && !isQuerying && (
                 <div className="space-y-3 pt-1">
-                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#111318]/75 p-3 sm:grid-cols-4">
+                  <div className="gb-glass-elevated grid grid-cols-2 gap-2 rounded-xl p-3 sm:grid-cols-4">
                     <div className="flex items-center gap-2">
                       <Clock className="h-3.5 w-3.5 text-[#FF9B52]" />
                       <div>
@@ -712,6 +785,7 @@ export function QueryPanel({
                     rawRetrieval={latestTurn.response.rawRetrieval}
                     topChunks={latestTurn.response.topChunks}
                     abstained={latestTurn.response.abstained}
+                    abstentionThreshold={latestTurn.response.thresholds?.abstention}
                     onSelectChunkIndex={onSelectChunkIndex}
                   />
                 </div>

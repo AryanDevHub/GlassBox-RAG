@@ -411,7 +411,7 @@ export function AnswerRenderer({
       {claims.length > 0 && (
         <div className="space-y-2">
           {evidenceIntegrity && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.09] bg-[#16141c]/65 px-3 py-2 font-mono text-[11px] tabular-nums ring-1 ring-inset ring-white/10 backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 py-2 font-mono text-[11px] tabular-nums ring-1 ring-inset ring-white/[0.08] backdrop-blur-xl">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Evidence Integrity Report
               </span>
@@ -450,7 +450,7 @@ export function AnswerRenderer({
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-white/[0.09] bg-[#16141c]/65 ring-1 ring-inset ring-white/10 backdrop-blur-xl">
+          <div className="overflow-hidden rounded-xl border border-white/[0.12] bg-white/[0.04] ring-1 ring-inset ring-white/[0.08] backdrop-blur-xl">
             <button
               type="button"
               aria-expanded={claimsOpen}
