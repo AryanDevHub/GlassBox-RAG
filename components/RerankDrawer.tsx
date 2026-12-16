@@ -29,12 +29,15 @@ function buildRetrievalAutopsy(
 ): string {
   const topScore = topChunks[0]?.relevanceScore ?? 0;
   if (abstained) {
-    return `Top relevance score ${topScore.toFixed(4)} < 0.35 threshold — Abstained to prevent unsupported synthesis.`;
+    return `Top relevance score ${topScore.toFixed(4)} < 0.15 threshold — Low source match fallback triggered.`;
   }
 
+  const topCount = topChunks.length || 5;
   const topIds = new Set(topChunks.map((c) => c.id));
-  const rescued = topChunks.filter((c) => c.rawRank >= 4);
-  const demoted = rawRetrieval.filter((r) => r.rawRank <= 3 && !topIds.has(r.id));
+  const rescued = topChunks.filter((c) => c.rawRank > topCount);
+  const demoted = rawRetrieval.filter(
+    (r) => r.rawRank <= topCount && !topIds.has(r.id)
+  );
 
   const notes: string[] = [];
   if (rescued.length > 0) {
@@ -46,7 +49,7 @@ function buildRetrievalAutopsy(
   if (demoted.length > 0) {
     const d = demoted[0];
     notes.push(
-      `Demoted high-cosine distraction #${d.rawRank} (${d.cosineScore.toFixed(3)}) out of Top-3`
+      `Demoted high-cosine distraction #${d.rawRank} (${d.cosineScore.toFixed(3)}) out of Top-${topCount}`
     );
   }
   if (notes.length === 0) {
@@ -74,7 +77,7 @@ export function RerankDrawer({
   const autopsySummary = buildRetrievalAutopsy(rawRetrieval, topChunks, abstained);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D0F12]">
+    <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-zinc-900/55 ring-1 ring-inset ring-white/[0.08] backdrop-blur-xl">
       <motion.button
         type="button"
         aria-expanded={isOpen}
@@ -84,17 +87,17 @@ export function RerankDrawer({
       >
         <div className="flex items-center gap-2.5">
           <GitCompare className="h-4 w-4 text-[#FF9B52]" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-[#FAFAFA]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-100">
             Before vs. After Reranking
           </span>
-          <span className="rounded border border-white/[0.08] bg-[#08090B] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
-            Top-10 Pinecone → Top-{topChunks.length} Cohere v3.5
+          <span className="rounded border border-white/[0.09] bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
+            Hybrid RRF ({rawRetrieval.length}) → Top-{topChunks.length} Cohere v3.5
           </span>
         </div>
         {isOpen ? (
-          <ChevronDown className="h-4 w-4 text-[#A1A1AA]" />
+          <ChevronDown className="h-4 w-4 text-zinc-400" />
         ) : (
-          <ChevronRight className="h-4 w-4 text-[#A1A1AA]" />
+          <ChevronRight className="h-4 w-4 text-zinc-400" />
         )}
       </motion.button>
 
@@ -105,19 +108,19 @@ export function RerankDrawer({
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={SPRING}
-            className="overflow-hidden border-t border-[#1F1F23]"
+            className="overflow-hidden border-t border-white/[0.09]"
           >
             {/* Deterministic Retrieval Autopsy Banner */}
             <div
-              className={`flex items-center gap-2 border-b border-[#1F1F23] px-4 py-2.5 font-mono text-[11px] ${
+              className={`flex items-center gap-2 border-b border-white/[0.09] px-4 py-2.5 font-mono text-[11px] ${
                 abstained
                   ? "bg-[#F59E0B]/10 text-[#F59E0B]"
-                  : "bg-[#0C0C0E] text-[#A1A1AA]"
+                  : "bg-zinc-950/45 text-zinc-400"
               }`}
             >
               <Activity className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
               <span>
-                <strong className="text-[#FAFAFA]">Retrieval Autopsy:</strong>{" "}
+                <strong className="text-zinc-100">Retrieval Autopsy:</strong>{" "}
                 {autopsySummary}
               </span>
             </div>
@@ -125,7 +128,7 @@ export function RerankDrawer({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#1F1F23] bg-[#0C0C0E] font-mono text-[11px] text-[#A1A1AA]">
+                  <tr className="border-b border-white/[0.09] bg-zinc-950/50 font-mono text-[11px] text-zinc-400">
                     <th className="px-3 py-2 font-medium">Raw</th>
                     <th className="px-3 py-2 font-medium">Rerank</th>
                     <th className="px-3 py-2 font-medium">Delta</th>
@@ -135,7 +138,7 @@ export function RerankDrawer({
                     <th className="px-3 py-2 font-medium">Section / Chunk</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1F1F23]">
+                <tbody className="divide-y divide-white/[0.08]">
                   {rawRetrieval.map((raw, idx) => {
                     const reranked = rerankMap.get(raw.id);
                     const isSelected = Boolean(reranked);
@@ -162,11 +165,11 @@ export function RerankDrawer({
                         }}
                         className={`cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F59E0B] ${
                           isSelected
-                            ? "bg-[#0C0C0E] hover:bg-[#121215]"
-                            : "bg-[#09090B] text-[#A1A1AA] hover:bg-[#121215]"
+                            ? "bg-white/[0.04] hover:bg-white/[0.07]"
+                            : "bg-transparent text-zinc-400 hover:bg-white/[0.04]"
                         }`}
                       >
-                        <td className="px-3 py-2.5 font-mono tabular-nums text-[#A1A1AA]">
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-zinc-400">
                           #{raw.rawRank}
                         </td>
 
@@ -239,10 +242,10 @@ export function RerankDrawer({
                         </td>
 
                         <td className="max-w-[240px] truncate px-3 py-2.5">
-                          <span className="font-medium text-[#FAFAFA]">
+                          <span className="font-medium text-zinc-100">
                             {raw.metadata.section}
                           </span>
-                          <span className="ml-1.5 font-mono text-[10px] tabular-nums text-[#A1A1AA]/70">
+                          <span className="ml-1.5 font-mono text-[10px] tabular-nums text-zinc-500">
                             (#{raw.metadata.chunkIndex} · {raw.metadata.position})
                           </span>
                         </td>

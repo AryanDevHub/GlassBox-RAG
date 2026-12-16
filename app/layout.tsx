@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "GlassBox RAG — Human-Centered Retrieval & Rerank Inspector",
+  title: "GlassBox — Intelligence you can inspect",
   description:
-    "Editorial retrieval & rerank inspector for Gemini embeddings, Pinecone vector search, and Cohere Rerank v3.5.",
+    "A document intelligence workspace where every answer has evidence, every retrieval can be inspected, and every claim can be evaluated.",
 };
 
 export default function RootLayout({
@@ -14,10 +14,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#08090B] font-sans text-[#FAFAFA] antialiased selection:bg-[#FF7138]/25 selection:text-[#FAFAFA]">
+      <body className="min-h-screen bg-[#08090B] font-sans text-[#F5F5F5] antialiased selection:bg-[#FF7138]/25 selection:text-[#F5F5F5]">
         <div
           aria-hidden="true"
-          className="amber-ambient-glow pointer-events-none fixed inset-0 z-0"
+          className="gb-ambient-backdrop pointer-events-none fixed inset-0 z-0"
         />
         <div
           aria-hidden="true"

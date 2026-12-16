@@ -4,47 +4,64 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
+  ArrowRight,
+  BookOpen,
   Clock,
   Coins,
   Cpu,
-  Mic,
+  PanelLeft,
   RotateCcw,
   Search,
   ShieldAlert,
-  Square,
   Terminal,
 } from "lucide-react";
 import { SUGGESTED_QUESTIONS } from "@/lib/sample-doc";
-import type { QueryResponse } from "@/lib/types";
+import type { DocumentMeta, QueryResponse } from "@/lib/types";
 import { AnswerRenderer } from "./AnswerRenderer";
+import { IntelligenceOrb, type OrbState } from "./IntelligenceOrb";
 import { PipelineStepper } from "./PipelineStepper";
 import { RerankDrawer } from "./RerankDrawer";
 
 interface QueryPanelProps {
   hasIndexedChunks: boolean;
   isSampleDoc: boolean;
+  documentMeta?: DocumentMeta | null;
   queryResult: QueryResponse | null;
   onQueryResult: (result: QueryResponse) => void;
   onCitationClick: (citationIndex: number) => void;
   onSelectChunkIndex: (chunkIndex: number) => void;
+  onQuickLoadSample?: () => void;
+  onOpenKnowledgeBase?: () => void;
 }
 
 const GENERIC_SUGGESTED_QUESTIONS = [
   {
-    label: "Summarize key points",
-    question: "Summarize the key points from this document.",
+    label: "Summarize the key findings",
+    question: "Summarize the key findings in this document.",
     isOutOfScope: false,
   },
   {
-    label: "List main entities & tech",
-    question: "List the main entities, policies, or technologies mentioned in this document.",
+    label: "List main entities, dates & metrics",
+    question:
+      "List the main entities, dates, or metrics mentioned in this document.",
+    isOutOfScope: false,
+  },
+  {
+    label: "Find key risks or constraints",
+    question: "What are the most important risks or constraints mentioned?",
+    isOutOfScope: false,
+  },
+  {
+    label: "Compare sections & requirements",
+    question: "Compare the key requirements across sections.",
     isOutOfScope: false,
   },
 ];
 
 interface ConversationTurn {
+  id: string;
   question: string;
-  answer: string;
+  response: QueryResponse;
 }
 
 interface BrowserSpeechRecognitionResult {
@@ -81,17 +98,22 @@ const QUERY_STEPS = [
 export function QueryPanel({
   hasIndexedChunks,
   isSampleDoc,
+  documentMeta = null,
   queryResult,
   onQueryResult,
   onCitationClick,
   onSelectChunkIndex,
+  onQuickLoadSample,
+  onOpenKnowledgeBase,
 }: QueryPanelProps) {
   const [query, setQuery] = useState("");
   const [isQuerying, setIsQuerying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<ConversationTurn[]>([]);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [micSupported, setMicSupported] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [autoSpeakRequestKey, setAutoSpeakRequestKey] = useState(0);
 
@@ -117,12 +139,21 @@ export function QueryPanel({
     };
   }, []);
 
-  // Reset follow-up context if indexed document is cleared/re-indexed
+  // Reset conversation if indexed document is cleared
   useEffect(() => {
     if (!hasIndexedChunks) {
-      setHistory([]);
+      setTurns([]);
+      setIsSpeaking(false);
     }
   }, [hasIndexedChunks]);
+
+  // Also clear turns if parent resets queryResult to null (new doc indexed)
+  useEffect(() => {
+    if (queryResult === null) {
+      setTurns([]);
+      setIsSpeaking(false);
+    }
+  }, [queryResult]);
 
   // Keyboard shortcut: "/" or Cmd/Ctrl+K focuses the question input bar
   useEffect(() => {
@@ -151,7 +182,6 @@ export function QueryPanel({
       const trimmed = textToRun.trim();
       if (!trimmed || !hasIndexedChunks) return;
 
-      // Abort any in-flight query and cancel active TTS
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -159,10 +189,16 @@ export function QueryPanel({
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
-
+      setIsSpeaking(false);
+      setVoiceError(null);
       setQuery(trimmed);
       setIsQuerying(true);
       setError(null);
+
+      const historyPayload = turns
+        .filter((t) => !t.response.abstained)
+        .slice(-3)
+        .map((t) => ({ question: t.question, answer: t.response.answer }));
 
       try {
         const res = await fetch("/api/query", {
@@ -171,7 +207,8 @@ export function QueryPanel({
           signal: controller.signal,
           body: JSON.stringify({
             query: trimmed,
-            history: history.slice(-3),
+            history: historyPayload,
+            documentMeta: documentMeta ?? undefined,
           }),
         });
 
@@ -182,12 +219,15 @@ export function QueryPanel({
 
         const typed = data as QueryResponse;
         onQueryResult(typed);
-
-        if (!typed.abstained) {
-          setHistory((prev) =>
-            [...prev, { question: trimmed, answer: typed.answer }].slice(-3)
-          );
-        }
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${prev.length}`,
+            question: trimmed,
+            response: typed,
+          },
+        ]);
+        setQuery("");
 
         if (options?.fromVoice) {
           setAutoSpeakRequestKey((k) => k + 1);
@@ -203,7 +243,7 @@ export function QueryPanel({
         }
       }
     },
-    [hasIndexedChunks, history, onQueryResult]
+    [hasIndexedChunks, turns, documentMeta, onQueryResult]
   );
 
   const handleToggleMic = () => {
@@ -215,13 +255,14 @@ export function QueryPanel({
       return;
     }
 
-    // Interrupt any active TTS playback and abort any in-flight fetch cleanly
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    setIsSpeaking(false);
     abortControllerRef.current?.abort();
     setIsQuerying(false);
     setError(null);
+    setVoiceError(null);
 
     const win = window as unknown as {
       SpeechRecognition?: SpeechRecognitionCtor;
@@ -261,8 +302,22 @@ export function QueryPanel({
 
     recognition.onerror = (evt) => {
       setIsListening(false);
-      if (evt.error && evt.error !== "aborted" && evt.error !== "no-speech") {
-        setError(`Voice recognition error: ${evt.error}`);
+      if (!evt.error || evt.error === "aborted" || evt.error === "no-speech") {
+        return;
+      }
+      if (evt.error === "network") {
+        setVoiceError(
+          "Browser speech service is unreachable. Open http://localhost:3000 in Chrome/Edge or type your question."
+        );
+      } else if (
+        evt.error === "not-allowed" ||
+        evt.error === "service-not-allowed"
+      ) {
+        setVoiceError(
+          "Microphone permission was denied. Allow microphone access in your browser settings or type your question."
+        );
+      } else {
+        setVoiceError(`Voice recognition error: ${evt.error}`);
       }
     };
 
@@ -285,18 +340,94 @@ export function QueryPanel({
     void runQuery(query);
   };
 
-  const availableCitations = queryResult?.topChunks.map((c) => c.citationIndex) ?? [];
+  // Independent Orb State: audio & query only (never ingestion)
+  const orbState: OrbState = voiceError
+    ? "error"
+    : isListening
+    ? "listening"
+    : isQuerying
+    ? "processing"
+    : isSpeaking
+    ? "speaking"
+    : "idle";
+
+  const suggestedItems = (isSampleDoc
+    ? SUGGESTED_QUESTIONS
+    : GENERIC_SUGGESTED_QUESTIONS
+  ).slice(0, 3);
+
+  const latestTurn = turns[turns.length - 1] ?? null;
+
+  const composerForm = (
+    <form
+      onSubmit={handleSubmit}
+      className={`flex items-center gap-2 rounded-2xl border bg-[#191B21]/90 p-2 backdrop-blur-xl ring-1 ring-inset ring-white/[0.1] shadow-[0_20px_48px_rgba(0,0,0,0.55)] transition-all duration-150 ${
+        isQuerying
+          ? "border-[#FF7138]/55 shadow-[0_0_28px_-6px_rgba(255,113,56,0.3)]"
+          : "border-white/[0.14] hover:border-white/[0.22] focus-within:border-[#FF7138]/70 focus-within:shadow-[0_0_32px_-6px_rgba(255,113,56,0.38)]"
+      }`}
+    >
+      <div className="pl-0.5">
+        <IntelligenceOrb
+          state={orbState}
+          micSupported={micSupported}
+          disabled={!hasIndexedChunks}
+          onClick={handleToggleMic}
+          size="sm"
+        />
+      </div>
+
+      <div className="relative min-w-0 flex-1">
+        <label htmlFor="rag-query-input" className="sr-only">
+          Ask a question about the indexed document
+        </label>
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#969BA5]" />
+        <input
+          id="rag-query-input"
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={
+            isListening
+              ? "Listening... speak your question"
+              : hasIndexedChunks
+              ? "Ask anything about your indexed documents..."
+              : "Load or upload a document first, then ask a question..."
+          }
+          className="w-full min-w-0 rounded-xl bg-transparent py-2.5 pl-9 pr-9 text-sm text-[#F5F5F5] placeholder-[#969BA5]/75 focus:outline-none"
+        />
+        <kbd className="glass-kbd pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded px-1.5 py-0.5 font-mono text-[10px] text-[#969BA5] sm:inline-block">
+          /
+        </kbd>
+      </div>
+
+      <motion.button
+        type="submit"
+        whileTap={{ scale: 0.98 }}
+        disabled={isQuerying || !query.trim() || !hasIndexedChunks}
+        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#FF7138] px-3.5 text-xs font-semibold text-[#08090B] shadow-[0_4px_18px_-4px_rgba(255,113,56,0.6)] transition-all duration-150 hover:bg-[#FF9B52] disabled:cursor-not-allowed disabled:bg-[#191B21] disabled:text-[#969BA5] disabled:shadow-none disabled:opacity-60 sm:px-4"
+      >
+        <span className="sm:hidden">{isQuerying ? "..." : "Ask"}</span>
+        <span className="hidden sm:inline">
+          {isQuerying ? "Inspecting..." : "Ask GlassBox"}
+        </span>
+        {!isQuerying && <ArrowRight className="h-3.5 w-3.5" />}
+      </motion.button>
+    </form>
+  );
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-white/[0.09] bg-[#0D0F12]/80 backdrop-blur-md">
+    <section className="gb-glass-panel flex min-h-[620px] flex-col overflow-hidden rounded-2xl">
       {/* Panel Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3">
         <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4 text-[#A1A1AA]" />
-          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#FAFAFA]">
-            Query &amp; Glass-Box Inspector
+          <Terminal className="h-4 w-4 text-[#FF9B52]" />
+          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#F5F5F5]">
+            Intelligence Workspace
           </h2>
         </div>
+
         <div className="flex items-center gap-2.5">
           {isListening && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FF7138]/40 bg-[#FF7138]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#FF9B52]">
@@ -304,259 +435,302 @@ export function QueryPanel({
               Listening...
             </span>
           )}
-          {history.length > 0 && (
+          {turns.length > 0 && (
             <button
               type="button"
-              onClick={() => setHistory([])}
-              className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#08090B] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA] transition-colors hover:border-white/[0.16] hover:text-[#FAFAFA]"
+              onClick={() => {
+                setTurns([]);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-[#191B21]/70 px-2.5 py-1 font-mono text-[10px] text-[#969BA5] transition-colors hover:border-white/[0.18] hover:text-[#F5F5F5]"
             >
               <RotateCcw className="h-2.5 w-2.5" />
-              <span>Clear Context ({history.length})</span>
+              <span>Clear Conversation ({turns.length})</span>
             </button>
           )}
-          <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
-            Guardrail: score &lt; 0.35 → Abstain
+          <span className="hidden font-mono text-[11px] text-[#969BA5] sm:inline">
+            Evidence Guardrail Active
           </span>
         </div>
       </div>
 
-      {/* Floating Frosted Query Composer + Suggested Questions */}
-      <div className="space-y-3 border-b border-white/[0.08] p-4">
-        <form
-          onSubmit={handleSubmit}
-          className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#0D0F12]/80 p-1.5 backdrop-blur-md transition-all duration-150 focus-within:border-[#FF7138]/50 focus-within:shadow-[0_0_24px_-6px_rgba(255,113,56,0.28)]"
-        >
-          <div className="relative flex-1">
-            <label htmlFor="rag-query-input" className="sr-only">
-              Ask a question about the indexed document
-            </label>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]" />
-            <input
-              id="rag-query-input"
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                isListening
-                  ? "Listening... speak your question"
-                  : hasIndexedChunks
-                  ? "Ask a question about the indexed document..."
-                  : "Index a document on the left first, then ask a question..."
-              }
-              className="w-full rounded-lg bg-transparent py-2 pl-9 pr-12 text-sm text-[#FAFAFA] placeholder-[#A1A1AA]/50 focus:outline-none"
-            />
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-white/[0.09] bg-[#08090B] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA] sm:inline-block">
-              /
-            </kbd>
-          </div>
-
-          {micSupported && (
-            <div className="relative flex items-center justify-center">
-              {isListening && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="amber-pulse-ring pointer-events-none absolute h-9 w-9 rounded-full border border-[#FF7138]/70"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="amber-pulse-ring-delayed pointer-events-none absolute h-9 w-9 rounded-full border border-[#FF9B52]/50"
-                  />
-                </>
-              )}
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                disabled={!hasIndexedChunks}
-                onClick={handleToggleMic}
-                aria-label={isListening ? "Stop listening" : "Ask by voice"}
-                title={isListening ? "Stop listening" : "Ask by voice"}
-                className={`relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
-                  isListening
-                    ? "border-[#FF9B52] bg-[radial-gradient(circle_at_center,#FF9B52_0%,#FF7138_100%)] text-[#08090B] shadow-[0_0_20px_rgba(255,113,56,0.45)]"
-                    : "border-white/[0.12] bg-white/[0.05] text-[#FF9B52] hover:border-[#FF9B52]/50 hover:bg-white/[0.1] hover:shadow-[0_0_16px_-4px_rgba(255,155,82,0.35)]"
-                }`}
-              >
-                {isListening ? (
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                ) : (
-                  <Mic className="h-4 w-4" />
-                )}
-              </motion.button>
+      {/* Main Content Area: Empty State vs. Conversation View */}
+      <div
+        className="flex flex-1 flex-col justify-between p-5"
+        aria-live="polite"
+      >
+        {turns.length === 0 && !isQuerying ? (
+          /* Centered Breathing Empty State */
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center py-6 text-center sm:py-8">
+            {/* Restrained GlassBox Cube Emblem */}
+            <div className="mb-4 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl border border-[#FF7138]/35 bg-[#191B21]/80 shadow-[0_0_28px_-6px_rgba(255,113,56,0.45)] ring-1 ring-inset ring-white/10">
+              <img
+                src="/logo.jpg"
+                alt=""
+                aria-hidden="true"
+                className="h-full w-full scale-125 object-cover"
+              />
             </div>
-          )}
 
-          <motion.button
-            type="submit"
-            whileTap={{ scale: 0.98 }}
-            disabled={isQuerying || !query.trim() || !hasIndexedChunks}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#FAFAFA] bg-[#FAFAFA] px-4 text-xs font-semibold text-[#08090B] transition-colors duration-150 hover:bg-[#FAFAFA]/90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {isQuerying ? "Inspecting..." : "Ask"}
-          </motion.button>
-        </form>
+            <h3 className="text-2xl font-semibold tracking-[-0.03em] text-[#F5F5F5] sm:text-3xl">
+              What would you like to understand?
+            </h3>
+            <p className="mt-2 max-w-lg text-sm text-[#969BA5]">
+              Ask questions grounded in your indexed documents. Every answer
+              links to verified source passages and rerank scores.
+            </p>
 
-        {/* Context-Aware Suggested Questions */}
-        {hasIndexedChunks && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-medium text-[#A1A1AA]">Try:</span>
-            {(isSampleDoc ? SUGGESTED_QUESTIONS : GENERIC_SUGGESTED_QUESTIONS).map(
-              (item) => (
-                <motion.button
-                  key={item.label}
-                  type="button"
-                  whileTap={{ scale: 0.98 }}
-                  disabled={isQuerying}
-                  onClick={() => void runQuery(item.question)}
-                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
-                    item.isOutOfScope
-                      ? "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B] hover:bg-[#F59E0B]/15"
-                      : "border-[#1F1F23] bg-[#09090B] text-[#A1A1AA] hover:border-[#2E2E34] hover:bg-[#121215] hover:text-[#FAFAFA]"
-                  }`}
-                >
-                  {item.label}
-                </motion.button>
-              )
+            {/* Compact Workflow Indicator */}
+            <div
+              aria-label="GlassBox pipeline"
+              className="mt-4 inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-[#191B21]/55 px-3 py-1 font-mono text-[10px] text-[#969BA5]"
+            >
+              <span className="text-[#F5F5F5]">Upload</span>
+              <span className="text-[#FF9B52]">→</span>
+              <span className="text-[#F5F5F5]">Retrieve</span>
+              <span className="text-[#FF9B52]">→</span>
+              <span className="text-[#F5F5F5]">Rerank</span>
+              <span className="text-[#FF9B52]">→</span>
+              <span className="text-[#10B981]">Verify</span>
+            </div>
+
+            {/* Primary Composer inside Empty State */}
+            <div className="mt-6 w-full text-left">{composerForm}</div>
+
+            {(error || voiceError) && (
+              <div
+                role="alert"
+                className="mt-3 w-full rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3.5 py-2.5 text-left text-xs text-[#EF4444]"
+              >
+                {voiceError || error}
+              </div>
             )}
-          </div>
-        )}
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#EF4444]"
-          >
-            {error}
-          </div>
-        )}
-      </div>
-
-      {/* Results Area */}
-      <div className="flex-1 space-y-4 p-4" aria-live="polite">
-        {!queryResult && !isQuerying && (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#1F1F23] py-16 text-center">
-            <Search className="mb-2.5 h-5 w-5 text-[#A1A1AA]/40" />
-            <p className="text-xs font-medium text-[#A1A1AA]">
-              Ready for Retrieval &amp; Rerank Inspection
-            </p>
-            <p className="mt-1 max-w-sm text-[11px] text-[#A1A1AA]/60">
-              Press <span className="font-mono text-[#FAFAFA]">/</span> to type
-              or use the microphone to inspect Pinecone Top-10 retrieval, Cohere
-              v3.5 Top-3 reranking, and deterministic claim verification.
-            </p>
-          </div>
-        )}
-
-        {isQuerying && (
-          <div className="py-6">
-            <PipelineStepper
-              steps={QUERY_STEPS}
-              statusLabel="Running retrieval, reranking, and grounded synthesis..."
-            />
-          </div>
-        )}
-
-        {queryResult && !isQuerying && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18 }}
-            className="space-y-4"
-          >
-            {/* Answer or Abstention Card */}
-            {queryResult.abstained ? (
-              <div className="rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-4">
-                <div className="mb-2 flex items-center gap-2 text-[#F59E0B]">
-                  <ShieldAlert className="h-4 w-4 shrink-0" />
-                  <h3 className="text-sm font-semibold tracking-[-0.02em]">
-                    Insufficient Context / Abstained
-                  </h3>
-                </div>
-                <p className="text-xs leading-relaxed text-[#FAFAFA]/90">
-                  {queryResult.answer}
-                </p>
-                {queryResult.abstentionReason && (
-                  <div className="mt-3 flex items-center gap-1.5 rounded-md border border-[#F59E0B]/30 bg-[#09090B] px-3 py-2 font-mono text-[11px] tabular-nums text-[#F59E0B]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>{queryResult.abstentionReason}</span>
-                  </div>
+            {/* Quick-start actions when no documents are indexed yet */}
+            {!hasIndexedChunks ? (
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                {onQuickLoadSample && (
+                  <button
+                    type="button"
+                    onClick={onQuickLoadSample}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#FF7138]/35 bg-[#FF7138]/12 px-3.5 py-2 text-xs font-medium text-[#FF9B52] transition-colors hover:border-[#FF7138] hover:bg-[#FF7138]/20"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Load Sample Policy Doc
+                  </button>
+                )}
+                {onOpenKnowledgeBase && (
+                  <button
+                    type="button"
+                    onClick={onOpenKnowledgeBase}
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#191B21]/70 px-3.5 py-2 text-xs font-medium text-[#F5F5F5] transition-colors hover:border-white/[0.2]"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5 text-[#969BA5]" />
+                    Open Knowledge Base
+                  </button>
                 )}
               </div>
             ) : (
-              <div className="rounded-xl border border-white/[0.08] bg-[#0D0F12] p-4">
-                <AnswerRenderer
-                  markdown={queryResult.answer}
-                  claims={queryResult.claims}
-                  evidenceIntegrity={queryResult.evidenceIntegrity}
-                  onCitationClick={onCitationClick}
-                  availableCitations={availableCitations}
-                  autoSpeak={autoSpeak}
-                  onToggleAutoSpeak={() => setAutoSpeak((prev) => !prev)}
-                  autoSpeakRequestKey={autoSpeakRequestKey}
-                />
+              /* Three Suggested Questions */
+              <div className="mt-6 w-full">
+                <div className="mb-2.5 text-[11px] font-medium uppercase tracking-wider text-[#969BA5]">
+                  Example questions
+                </div>
+                <div className="grid grid-cols-1 gap-2 text-left md:grid-cols-3">
+                  {suggestedItems.map((item) => (
+                    <motion.button
+                      key={item.label}
+                      type="button"
+                      whileTap={{ scale: 0.99 }}
+                      disabled={isQuerying}
+                      onClick={() => void runQuery(item.question)}
+                      className={`group flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
+                        item.isOutOfScope
+                          ? "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B]/60"
+                          : "border-white/[0.09] bg-[#191B21]/60 text-[#F5F5F5] hover:border-[#FF7138]/40 hover:bg-[#191B21]"
+                      }`}
+                    >
+                      <span className="line-clamp-2">{item.question}</span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#969BA5] transition-transform group-hover:translate-x-0.5 group-hover:text-[#FF9B52]" />
+                    </motion.button>
+                  ))}
+                </div>
               </div>
             )}
+          </div>
+        ) : (
+          /* Multi-Turn Conversation View */
+          <div className="flex flex-1 flex-col justify-between gap-5">
+            <div className="space-y-5">
+              {turns.map((turn, idx) => {
+                const isLatest = idx === turns.length - 1;
+                const turnCitations = turn.response.topChunks.map(
+                  (c) => c.citationIndex
+                );
 
-            {/* Telemetry Strip */}
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#0D0F12] p-3 sm:grid-cols-4">
-              <div className="flex items-center gap-2">
-                <Clock className="h-3.5 w-3.5 text-[#F59E0B]" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                    Total Time
-                  </div>
-                  <div className="font-mono text-xs font-semibold tabular-nums text-[#FAFAFA]">
-                    {queryResult.telemetry.totalMs}ms
-                  </div>
-                </div>
-              </div>
+                return (
+                  <motion.div
+                    key={turn.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="space-y-3"
+                  >
+                    {/* User Question Bubble */}
+                    <div className="flex flex-col items-end gap-1">
+                      <div className="max-w-[85%] rounded-2xl rounded-tr-sm border border-[#FF7138]/25 bg-[#191B21]/85 px-4 py-2.5 text-sm text-[#F5F5F5] shadow-sm">
+                        {turn.question}
+                      </div>
+                      {turn.response.normalizedQuery && (
+                        <span className="font-mono text-[10px] text-[#969BA5]">
+                          Searched: &ldquo;{turn.response.normalizedQuery}&rdquo;
+                        </span>
+                      )}
+                    </div>
 
-              <div className="flex items-center gap-2">
-                <Cpu className="h-3.5 w-3.5 text-[#10B981]" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                    Ret / Rrk / LLM
-                  </div>
-                  <div className="font-mono text-xs tabular-nums text-[#FAFAFA]">
-                    {queryResult.telemetry.retrieveMs} /{" "}
-                    {queryResult.telemetry.rerankMs} /{" "}
-                    {queryResult.telemetry.llmMs}ms
-                  </div>
-                </div>
-              </div>
+                    {/* Conversational Grounded Answer (with Tiered Confidence Badges) */}
+                    <div className="space-y-2.5 rounded-2xl border border-white/[0.09] bg-[#191B21]/55 p-4">
+                      {(turn.response.abstained ||
+                        turn.response.confidenceTier === "moderate") && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-2 text-[11px] text-[#F59E0B]">
+                          <div className="flex items-center gap-1.5 font-medium">
+                            {turn.response.abstained ? (
+                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>
+                              {turn.response.abstained
+                                ? "Low Source Match"
+                                : "Moderate Retrieval Confidence"}
+                            </span>
+                          </div>
+                          {turn.response.abstentionReason ? (
+                            <span className="font-mono text-[10px] tabular-nums text-[#F59E0B]/85">
+                              {turn.response.abstentionReason}
+                            </span>
+                          ) : turn.response.topChunks[0] ? (
+                            <span className="font-mono text-[10px] tabular-nums text-[#F59E0B]/85">
+                              Top rerank score:{" "}
+                              {turn.response.topChunks[0].relevanceScore.toFixed(
+                                3
+                              )}
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
 
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                  Tokens (In / Out)
-                </div>
-                <div className="font-mono text-xs tabular-nums text-[#FAFAFA]">
-                  {queryResult.telemetry.inputTokens.toLocaleString()} /{" "}
-                  {queryResult.telemetry.outputTokens.toLocaleString()}
-                </div>
-              </div>
+                      <AnswerRenderer
+                        markdown={turn.response.answer}
+                        claims={turn.response.claims}
+                        evidenceIntegrity={turn.response.evidenceIntegrity}
+                        onCitationClick={onCitationClick}
+                        availableCitations={turnCitations}
+                        autoSpeak={autoSpeak}
+                        onToggleAutoSpeak={() =>
+                          setAutoSpeak((prev) => !prev)
+                        }
+                        autoSpeakRequestKey={
+                          isLatest ? autoSpeakRequestKey : 0
+                        }
+                        onSpeakingChange={
+                          isLatest ? setIsSpeaking : undefined
+                        }
+                      />
+                    </div>
+                  </motion.div>
+                );
+              })}
 
-              <div className="flex items-center gap-2">
-                <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                    Est. Query Cost (LLM + Rerank)
-                  </div>
-                  <div className="font-mono text-xs font-semibold tabular-nums text-[#FAFAFA]">
-                    ${queryResult.telemetry.estimatedCostUsd.toFixed(5)}
-                  </div>
+              {isQuerying && (
+                <div className="py-2">
+                  <PipelineStepper
+                    steps={QUERY_STEPS}
+                    statusLabel="Running retrieval, reranking, and grounded synthesis..."
+                  />
                 </div>
-              </div>
+              )}
+
+              {/* Telemetry & Rerank Drawer for the Latest Turn */}
+              {latestTurn && !isQuerying && (
+                <div className="space-y-3 pt-1">
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-[#111318]/75 p-3 sm:grid-cols-4">
+                    <div className="flex items-center gap-2">
+                      <Clock className="h-3.5 w-3.5 text-[#FF9B52]" />
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#969BA5]">
+                          Total Time
+                        </div>
+                        <div className="font-mono text-xs font-semibold tabular-nums text-[#F5F5F5]">
+                          {latestTurn.response.telemetry.totalMs}ms
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Cpu className="h-3.5 w-3.5 text-[#10B981]" />
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#969BA5]">
+                          Ret / Rrk / LLM
+                        </div>
+                        <div className="font-mono text-xs tabular-nums text-[#F5F5F5]">
+                          {latestTurn.response.telemetry.retrieveMs} /{" "}
+                          {latestTurn.response.telemetry.rerankMs} /{" "}
+                          {latestTurn.response.telemetry.llmMs}ms
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-[#969BA5]">
+                        Tokens (In / Out)
+                      </div>
+                      <div className="font-mono text-xs tabular-nums text-[#F5F5F5]">
+                        {latestTurn.response.telemetry.inputTokens.toLocaleString()}{" "}
+                        /{" "}
+                        {latestTurn.response.telemetry.outputTokens.toLocaleString()}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Coins className="h-3.5 w-3.5 text-[#FF9B52]" />
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#969BA5]">
+                          Est. Query Cost
+                        </div>
+                        <div className="font-mono text-xs font-semibold tabular-nums text-[#F5F5F5]">
+                          $
+                          {latestTurn.response.telemetry.estimatedCostUsd.toFixed(
+                            5
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <RerankDrawer
+                    rawRetrieval={latestTurn.response.rawRetrieval}
+                    topChunks={latestTurn.response.topChunks}
+                    abstained={latestTurn.response.abstained}
+                    onSelectChunkIndex={onSelectChunkIndex}
+                  />
+                </div>
+              )}
             </div>
 
-            {/* Before vs. After Reranking Drawer */}
-            <RerankDrawer
-              rawRetrieval={queryResult.rawRetrieval}
-              topChunks={queryResult.topChunks}
-              abstained={queryResult.abstained}
-              onSelectChunkIndex={onSelectChunkIndex}
-            />
-          </motion.div>
+            {/* Pinned Follow-Up Composer */}
+            <div className="space-y-2 border-t border-white/[0.08] pt-4">
+              {(error || voiceError) && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#EF4444]"
+                >
+                  {voiceError || error}
+                </div>
+              )}
+              {composerForm}
+            </div>
+          </div>
         )}
       </div>
     </section>

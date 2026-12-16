@@ -7,7 +7,16 @@ import {
   verifySignedSessionCookie,
 } from "../lib/session";
 import { auditClaims, verifyClaimIntegrity } from "../lib/verifier";
-import type { ClaimVerification, RerankedChunk } from "../lib/types";
+import { rankBm25, reciprocalRankFusion } from "../lib/hybrid";
+import { buildExpandedContext, mergeOverlappingChunks } from "../lib/expander";
+import { getGeminiApiKeys, withGeminiKeyRotation } from "../lib/clients";
+import type {
+  ChunkMetadata,
+  ClaimVerification,
+  RawRetrievalChunk,
+  RerankedChunk,
+  VerifierPassage,
+} from "../lib/types";
 
 test("chunkDocument preserves chunk boundaries, overlap, and section headings", () => {
   const doc = [
@@ -127,4 +136,206 @@ test("verifier enforces citation range and deterministic quote matching", () => 
   assert.equal(summary.evidenceIntegrity.citationsValidCount, 2);
   assert.equal(summary.evidenceIntegrity.quotesMatchedCount, 1);
   assert.equal(summary.evidenceIntegrity.supportedCount, 1);
+});
+
+test("verifier supports expanded VerifierPassage windows including neighbor chunk quotes", () => {
+  const verifierEvidence: VerifierPassage[] = [
+    {
+      citationIndex: 1,
+      text: "Center chunk: P1 incidents receive a 15-minute initial response. Neighbor chunk: Post-Incident Reviews are delivered within 5 business days.",
+    },
+    {
+      citationIndex: 2,
+      text: "Encryption at rest uses AES-256-GCM with customer-managed keys.",
+    },
+  ];
+
+  const neighborClaim: ClaimVerification = {
+    statement: "Post-Incident Reviews are delivered within 5 business days.",
+    citationIndex: 1,
+    verdict: "supported",
+    evidenceQuote: "Post-Incident Reviews are delivered within 5 business days",
+  };
+  const outOfRangeClaim: ClaimVerification = {
+    statement: "Unfounded claim.",
+    citationIndex: 3,
+    verdict: "supported",
+    evidenceQuote: "Some fabricated quote",
+  };
+
+  const result = auditClaims([neighborClaim, outOfRangeClaim], verifierEvidence);
+  assert.equal(result.verifiedClaims[0].verdict, "supported");
+  assert.equal(result.verifiedClaims[0].quoteMatched, true);
+  assert.equal(result.verifiedClaims[1].verdict, "unsupported");
+  assert.equal(result.verifiedClaims[1].citationValid, false);
+  assert.equal(result.evidenceIntegrity.citationsValidCount, 1);
+  assert.equal(result.evidenceIntegrity.quotesMatchedCount, 1);
+  assert.equal(result.evidenceIntegrity.supportedCount, 1);
+});
+
+test("BM25 + RRF fusion boosts exact acronym matches and deduplicates by source:chunkIndex", () => {
+  const makeChunk = (
+    chunkIndex: number,
+    section: string,
+    text: string,
+    cosineScore: number,
+    source = "policy.md"
+  ): RawRetrievalChunk => ({
+    id: `ns-chunk-${chunkIndex}`,
+    rawRank: chunkIndex + 1,
+    cosineScore,
+    metadata: {
+      source,
+      title: "Security Policy",
+      section,
+      sections: [section],
+      position: "0%–50%",
+      chunkIndex,
+      text,
+    },
+  });
+
+  const c0 = makeChunk(
+    0,
+    "Overview",
+    "General cloud security posture and customer workspace isolation.",
+    0.81
+  );
+  const c1 = makeChunk(
+    1,
+    "Encryption & Key Management",
+    "All customer data uses AES-256-GCM encryption and BYOK CMK revocation within 60 seconds.",
+    0.68
+  );
+  const c2 = makeChunk(
+    2,
+    "Support",
+    "Enterprise customers receive 24/7 support coverage.",
+    0.75
+  );
+
+  // Dense search ranked c0 first, c2 second, c1 third
+  const denseRank = [c0, c2, c1];
+  // Duplicate of c1 from a second dense query (should deduplicate cleanly)
+  const denseRank2 = [{ ...c1, id: "ns-dup-1", cosineScore: 0.72 }, c0];
+
+  const bm25Rank = rankBm25(["BYOK CMK AES-256-GCM revocation"], [c0, c1, c2]);
+  assert.equal(bm25Rank[0].metadata.chunkIndex, 1);
+
+  const fused = reciprocalRankFusion([denseRank, denseRank2, bm25Rank], 10);
+  assert.equal(fused.length, 3, "Expected duplicate source:chunkIndex entries to deduplicate");
+  assert.equal(
+    fused[0].metadata.chunkIndex,
+    1,
+    "Expected exact acronym match (BYOK/AES-256-GCM) to rank #1 after RRF fusion"
+  );
+  assert.equal(fused[0].cosineScore, 0.72, "Expected highest cosineScore to be preserved");
+});
+
+test("expander merges overlapping paragraphs and enforces same-document guard", () => {
+  const overlapPara =
+    "Shared transition paragraph explaining disaster recovery procedures across regions.";
+  const merged = mergeOverlappingChunks([
+    {
+      chunkIndex: 1,
+      text: `First paragraph of chunk 1.\n\n${overlapPara}`,
+    },
+    {
+      chunkIndex: 2,
+      text: `${overlapPara}\n\nFinal paragraph of chunk 2 with 4-hour RTO.`,
+    },
+  ]);
+
+  const occurrences = merged.split(overlapPara).length - 1;
+  assert.equal(occurrences, 1, "Expected overlapping paragraph to appear only once");
+  assert.ok(merged.includes("First paragraph of chunk 1."));
+  assert.ok(merged.includes("Final paragraph of chunk 2 with 4-hour RTO."));
+
+  const centerChunk: RerankedChunk = {
+    citationIndex: 1,
+    id: "docA-chunk-1",
+    rawRank: 1,
+    rerankRank: 1,
+    rankDelta: 0,
+    cosineScore: 0.85,
+    relevanceScore: 0.91,
+    metadata: {
+      source: "docA.pdf",
+      title: "Doc A",
+      section: "DR",
+      sections: ["DR"],
+      position: "20%–40%",
+      chunkIndex: 1,
+      text: `Center chunk text.\n\n${overlapPara}`,
+    },
+  };
+
+  const neighborLookup = new Map<number, ChunkMetadata>([
+    [
+      0,
+      {
+        source: "different-file.pdf",
+        title: "Other Doc",
+        section: "Intro",
+        sections: ["Intro"],
+        position: "0%–20%",
+        chunkIndex: 0,
+        text: "Should NOT be merged because source differs.",
+      },
+    ],
+    [
+      2,
+      {
+        source: "docA.pdf",
+        title: "Doc A",
+        section: "DR",
+        sections: ["DR"],
+        position: "40%–60%",
+        chunkIndex: 2,
+        text: `${overlapPara}\n\nSame-document neighbor text.`,
+      },
+    ],
+  ]);
+
+  const { expandedContext, verifierEvidence } = buildExpandedContext({
+    rankedChunks: [centerChunk],
+    neighborLookup,
+  });
+
+  assert.equal(expandedContext.length, 1);
+  assert.deepEqual(expandedContext[0].chunkIndices, [1, 2]);
+  assert.ok(!verifierEvidence[0].text.includes("Should NOT be merged"));
+  assert.ok(verifierEvidence[0].text.includes("Same-document neighbor text."));
+});
+
+test("withGeminiKeyRotation rotates across GEMINI_API_KEYS on 429 and retries", async () => {
+  const prevKeys = process.env.GEMINI_API_KEYS;
+  process.env.GEMINI_API_KEYS = "test-key-1,test-key-2,test-key-3";
+
+  try {
+    const keys = getGeminiApiKeys();
+    assert.deepEqual(keys, ["test-key-1", "test-key-2", "test-key-3"]);
+
+    let calls = 0;
+    const result = await withGeminiKeyRotation(async (_client, keyIdx) => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error("429 Too Many Requests: quota exceeded") as Error & {
+          status?: number;
+        };
+        err.status = 429;
+        throw err;
+      }
+      return `succeeded-on-key-${keyIdx}`;
+    });
+
+    assert.equal(calls, 2);
+    assert.match(result, /^succeeded-on-key-\d+$/);
+  } finally {
+    if (prevKeys === undefined) {
+      delete process.env.GEMINI_API_KEYS;
+    } else {
+      process.env.GEMINI_API_KEYS = prevKeys;
+    }
+  }
 });

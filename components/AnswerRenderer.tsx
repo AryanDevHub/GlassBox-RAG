@@ -27,6 +27,7 @@ interface AnswerRendererProps {
   autoSpeak?: boolean;
   onToggleAutoSpeak?: () => void;
   autoSpeakRequestKey?: number;
+  onSpeakingChange?: (speaking: boolean) => void;
 }
 
 const SPRING = { type: "spring" as const, stiffness: 420, damping: 34 };
@@ -107,12 +108,12 @@ function renderTextWithCitations(
                 ? `Jump to cited source chunk [${citationNum}]`
                 : `Citation [${citationNum}]`
             }
-            className={`mx-0.5 inline-flex items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none tabular-nums transition-colors duration-150 ${
+            className={`mx-0.5 inline-flex items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none tabular-nums ring-1 ring-inset transition-colors duration-150 ${
               isVoiceSynced
-                ? "cursor-pointer border-[#F59E0B] bg-[#F59E0B] text-[#09090B]"
+                ? "cursor-pointer border-[#F59E0B] bg-[#F59E0B] text-zinc-950 ring-white/20"
                 : isAvailable
-                ? "cursor-pointer border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B] hover:bg-[#F59E0B]/20"
-                : "cursor-default border-[#1F1F23] bg-[#0C0C0E] text-[#A1A1AA]"
+                ? "cursor-pointer border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#F59E0B] ring-[#F59E0B]/20 backdrop-blur-sm hover:border-[#F59E0B] hover:bg-[#F59E0B]/25"
+                : "cursor-default border-white/[0.09] bg-zinc-900/60 text-zinc-400 ring-white/[0.06]"
             }`}
           >
             [{citationNum}]
@@ -133,6 +134,7 @@ export function AnswerRenderer({
   autoSpeak = true,
   onToggleAutoSpeak,
   autoSpeakRequestKey = 0,
+  onSpeakingChange,
 }: AnswerRendererProps) {
   const [ttsSupported, setTtsSupported] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -185,6 +187,10 @@ export function AnswerRenderer({
     setIsSpeaking(true);
     window.speechSynthesis.speak(utterance);
   }, [spokenMap]);
+
+  useEffect(() => {
+    onSpeakingChange?.(isSpeaking);
+  }, [isSpeaking, onSpeakingChange]);
 
   useEffect(() => {
     setIsSpeaking(false);
@@ -241,13 +247,13 @@ export function AnswerRenderer({
   return (
     <div className="space-y-4">
       <div>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#1F1F23] pb-2.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.09] pb-2.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
             Grounded Answer
           </span>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="hidden font-mono text-[10px] text-[#A1A1AA]/70 sm:inline">
+            <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
               Click [1] [2] [3] to inspect source
             </span>
 
@@ -258,10 +264,10 @@ export function AnswerRenderer({
                 onClick={onToggleAutoSpeak}
                 aria-pressed={autoSpeak}
                 title="Automatically read new voice-query answers aloud"
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium ring-1 ring-inset transition-colors duration-150 ${
                   autoSpeak
-                    ? "border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]"
-                    : "border-[#1F1F23] bg-[#0C0C0E] text-[#A1A1AA] hover:border-[#2E2E34] hover:text-[#FAFAFA]"
+                    ? "border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981] ring-[#10B981]/20"
+                    : "border-white/[0.09] bg-white/[0.04] text-zinc-400 ring-white/[0.06] hover:border-white/[0.16] hover:text-zinc-100"
                 }`}
               >
                 <Volume2 className="h-3 w-3" />
@@ -275,10 +281,10 @@ export function AnswerRenderer({
                 whileTap={{ scale: 0.98 }}
                 onClick={handleToggleSpeech}
                 aria-label={isSpeaking ? "Stop reading answer aloud" : "Listen to answer"}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium ring-1 ring-inset transition-colors duration-150 ${
                   isSpeaking
-                    ? "border-[#FF7138]/60 bg-[#FF7138]/15 text-[#FF9B52]"
-                    : "border-white/[0.09] bg-white/[0.04] text-[#A1A1AA] hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-[#FAFAFA]"
+                    ? "border-[#FF7138]/60 bg-[#FF7138]/15 text-[#FF9B52] ring-[#FF7138]/20"
+                    : "border-white/[0.09] bg-white/[0.04] text-zinc-300 ring-white/[0.08] hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-zinc-100"
                 }`}
               >
                 {isSpeaking ? (
@@ -305,7 +311,7 @@ export function AnswerRenderer({
               whileTap={{ scale: 0.98 }}
               onClick={() => void handleCopy()}
               aria-label="Copy answer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#1F1F23] bg-[#0C0C0E] px-2 py-1 text-[11px] font-medium text-[#A1A1AA] transition-colors duration-150 hover:border-[#2E2E34] hover:bg-[#121215] hover:text-[#FAFAFA]"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-1 text-[11px] font-medium text-zinc-300 ring-1 ring-inset ring-white/[0.08] transition-colors duration-150 hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-zinc-100"
             >
               {copied ? (
                 <>
@@ -322,21 +328,75 @@ export function AnswerRenderer({
           </div>
         </div>
 
-        <div className="prose prose-invert prose-sm max-w-[65ch] leading-[1.65] text-[#FAFAFA] prose-headings:tracking-[-0.02em] prose-headings:text-[#FAFAFA] prose-p:leading-[1.65] prose-p:text-[#FAFAFA]/90 prose-strong:text-[#FAFAFA] prose-code:rounded prose-code:border prose-code:border-[#1F1F23] prose-code:bg-[#0C0C0E] prose-code:px-1 prose-code:py-0.5 prose-code:text-[#F59E0B] prose-li:my-1 prose-li:text-[#FAFAFA]/90">
+        <div className="max-w-[68ch] text-sm leading-[1.68] text-[#F5F5F5]">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
-              p: ({ children }) => <p className="mb-3 last:mb-0">{wrap(children)}</p>,
-              li: ({ children }) => <li className="leading-relaxed">{wrap(children)}</li>,
-              strong: ({ children }) => (
-                <strong className="font-semibold text-[#FAFAFA]">{wrap(children)}</strong>
+              h1: ({ children }) => (
+                <h1 className="mt-4 mb-2 text-base font-semibold tracking-[-0.02em] text-[#F5F5F5] first:mt-0">
+                  {wrap(children)}
+                </h1>
               ),
-              em: ({ children }) => <em className="italic text-[#A1A1AA]">{wrap(children)}</em>,
+              h2: ({ children }) => (
+                <h2 className="mt-4 mb-2 text-sm font-semibold tracking-[-0.02em] text-[#FF9B52] first:mt-0">
+                  {wrap(children)}
+                </h2>
+              ),
+              h3: ({ children }) => (
+                <h3 className="mt-3.5 mb-1.5 text-[13px] font-semibold tracking-[-0.01em] text-[#FF9B52] first:mt-0">
+                  {wrap(children)}
+                </h3>
+              ),
+              p: ({ children }) => (
+                <p className="mb-3 text-[13.5px] leading-[1.68] text-[#F5F5F5]/90 last:mb-0">
+                  {wrap(children)}
+                </p>
+              ),
+              ul: ({ children }) => (
+                <ul className="my-2.5 list-disc space-y-1.5 pl-5 text-[13.5px] text-[#F5F5F5]/90 marker:text-[#FF9B52]">
+                  {children}
+                </ul>
+              ),
+              ol: ({ children }) => (
+                <ol className="my-2.5 list-decimal space-y-1.5 pl-5 text-[13.5px] text-[#F5F5F5]/90 marker:font-mono marker:text-xs marker:text-[#FF9B52]">
+                  {children}
+                </ol>
+              ),
+              li: ({ children }) => (
+                <li className="leading-[1.6]">{wrap(children)}</li>
+              ),
+              strong: ({ children }) => (
+                <strong className="font-semibold text-[#F5F5F5]">
+                  {wrap(children)}
+                </strong>
+              ),
+              em: ({ children }) => (
+                <em className="italic text-[#969BA5]">{wrap(children)}</em>
+              ),
+              code: ({ children }) => (
+                <code className="rounded border border-white/[0.1] bg-[#08090B]/80 px-1.5 py-0.5 font-mono text-[12px] text-[#FF9B52]">
+                  {children}
+                </code>
+              ),
+              table: ({ children }) => (
+                <div className="my-3 overflow-x-auto rounded-lg border border-white/[0.1]">
+                  <table className="w-full border-collapse text-left text-xs">
+                    {children}
+                  </table>
+                </div>
+              ),
+              th: ({ children }) => (
+                <th className="border-b border-white/[0.1] bg-[#08090B]/70 px-3 py-2 font-mono text-[11px] font-semibold text-[#F5F5F5]">
+                  {children}
+                </th>
+              ),
               td: ({ children }) => (
-                <td className="border border-[#1F1F23] px-3 py-1.5 text-xs">{wrap(children)}</td>
+                <td className="border-b border-white/[0.06] px-3 py-2 text-xs text-[#F5F5F5]/90">
+                  {wrap(children)}
+                </td>
               ),
               blockquote: ({ children }) => (
-                <blockquote className="border-l-2 border-[#F59E0B] pl-3 text-[#A1A1AA]">
+                <blockquote className="my-3 border-l-2 border-[#FF7138] pl-3 text-[13px] text-[#969BA5]">
                   {children}
                 </blockquote>
               ),
@@ -351,14 +411,14 @@ export function AnswerRenderer({
       {claims.length > 0 && (
         <div className="space-y-2">
           {evidenceIntegrity && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1F1F23] bg-[#0C0C0E] px-3 py-2 font-mono text-[11px] tabular-nums">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.09] bg-[#16141c]/65 px-3 py-2 font-mono text-[11px] tabular-nums ring-1 ring-inset ring-white/10 backdrop-blur-xl">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Evidence Integrity Report
               </span>
-              <div className="flex flex-wrap items-center gap-3 text-[#A1A1AA]">
+              <div className="flex flex-wrap items-center gap-3 text-zinc-400">
                 <span>
                   Citations Valid:{" "}
-                  <strong className="text-[#FAFAFA]">
+                  <strong className="text-zinc-100">
                     {evidenceIntegrity.citationsValidCount}/{evidenceIntegrity.totalClaims}
                   </strong>
                 </span>
@@ -390,26 +450,26 @@ export function AnswerRenderer({
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-[#1F1F23] bg-[#0C0C0E]">
+          <div className="overflow-hidden rounded-lg border border-white/[0.09] bg-[#16141c]/65 ring-1 ring-inset ring-white/10 backdrop-blur-xl">
             <button
               type="button"
               aria-expanded={claimsOpen}
               onClick={() => setClaimsOpen((prev) => !prev)}
-              className="flex w-full items-center justify-between px-3 py-2.5 text-left transition-colors duration-150 hover:bg-[#121215] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F59E0B]"
+              className="flex w-full items-center justify-between px-3 py-2.5 text-left transition-colors duration-150 hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F59E0B]"
             >
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#FAFAFA]">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-100">
                   Claim-Level Verification
                 </span>
-                <span className="rounded border border-[#1F1F23] bg-[#09090B] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
+                <span className="rounded border border-white/[0.09] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
                   {supportedCount}/{claims.length} supported
                 </span>
               </div>
               {claimsOpen ? (
-                <ChevronDown className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
               ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
               )}
             </button>
 
@@ -420,9 +480,9 @@ export function AnswerRenderer({
                   animate={{ height: "auto", opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={SPRING}
-                  className="overflow-hidden border-t border-[#1F1F23]"
+                  className="overflow-hidden border-t border-white/[0.09]"
                 >
-                  <div className="divide-y divide-[#1F1F23]">
+                  <div className="divide-y divide-white/[0.08]">
                     {claims.map((claim, idx) => {
                       const isSupported = claim.verdict === "supported";
                       const isPartial = claim.verdict === "partial";
@@ -431,9 +491,9 @@ export function AnswerRenderer({
                         availableCitations.includes(claim.citationIndex);
 
                       return (
-                        <div key={idx} className="space-y-1.5 bg-[#09090B] p-3">
+                        <div key={idx} className="space-y-1.5 bg-zinc-950/45 p-3">
                           <div className="flex flex-wrap items-start justify-between gap-2">
-                            <p className="flex-1 text-xs leading-relaxed text-[#FAFAFA]">
+                            <p className="flex-1 text-xs leading-relaxed text-zinc-100">
                               {claim.statement}
                             </p>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -441,7 +501,7 @@ export function AnswerRenderer({
                                 <span
                                   className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                                     claim.quoteMatched
-                                      ? "border-[#1F1F23] bg-[#0C0C0E] text-[#10B981]"
+                                      ? "border-white/[0.09] bg-white/[0.04] text-[#10B981]"
                                       : "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]"
                                   }`}
                                 >
@@ -457,7 +517,7 @@ export function AnswerRenderer({
                                     claim.citationIndex !== null &&
                                     onCitationClick(claim.citationIndex)
                                   }
-                                  className="rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[#F59E0B] hover:border-[#F59E0B] disabled:opacity-50"
+                                  className="rounded border border-[#F59E0B]/40 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[#F59E0B] hover:border-[#F59E0B] disabled:opacity-50"
                                 >
                                   [{claim.citationIndex}]
                                 </button>
@@ -484,7 +544,7 @@ export function AnswerRenderer({
                           </div>
 
                           {claim.evidenceQuote && (
-                            <blockquote className="border-l-2 border-[#2E2E34] pl-2.5 font-mono text-[11px] leading-relaxed text-[#A1A1AA]">
+                            <blockquote className="border-l-2 border-white/[0.18] pl-2.5 font-mono text-[11px] leading-relaxed text-zinc-400">
                               &ldquo;{claim.evidenceQuote}&rdquo;
                             </blockquote>
                           )}

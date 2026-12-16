@@ -71,13 +71,72 @@ export interface QueryTelemetry {
   estimatedCostUsd: number;
 }
 
+export interface DocumentMeta {
+  fileName: string;
+  title: string;
+  pageCount?: number;
+  totalChunks: number;
+}
+
+export type QueryIntent =
+  | "factual"
+  | "comparison"
+  | "summary"
+  | "process"
+  | "multi_hop"
+  | "metadata"
+  | "follow_up";
+
+export interface QueryPlan {
+  resolvedQuery: string;
+  intent: QueryIntent;
+  searchQueries: string[];
+  subQuestions: string[];
+}
+
+export interface ExpandedContextWindow {
+  citationIndex: number;
+  primaryChunkIndex: number;
+  chunkIndices: number[];
+  source: string;
+  title: string;
+  section: string;
+  position: string;
+  text: string;
+  relevanceScore: number;
+}
+
+export interface VerifierPassage {
+  citationIndex: number;
+  text: string;
+}
+
+export interface CitationRecord {
+  citationIndex: number;
+  id: string;
+  primaryChunkIndex: number;
+  chunkIndices: number[];
+  rawRank: number;
+  rerankRank: number;
+  rankDelta: number;
+  cosineScore: number;
+  relevanceScore: number;
+  metadata: ChunkMetadata;
+  expandedText?: string;
+}
+
 export interface QueryResponse {
   answer: string;
   abstained: boolean;
   abstentionReason?: string;
+  normalizedQuery?: string;
+  confidenceTier?: "high" | "moderate" | "low";
+  queryPlan?: QueryPlan;
   claims: ClaimVerification[];
   evidenceIntegrity?: EvidenceIntegrity;
   topChunks: RerankedChunk[];
+  citations?: CitationRecord[];
+  expandedContext?: ExpandedContextWindow[];
   rawRetrieval: RawRetrievalChunk[];
   telemetry: QueryTelemetry;
 }

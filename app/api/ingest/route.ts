@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { chunkDocument } from "@/lib/chunker";
-import { embedText768, getGeminiClient, getPineconeIndex } from "@/lib/clients";
+import {
+  batchEmbedTexts768,
+  getPineconeIndex,
+  withGeminiKeyRotation,
+  withTransientRetry,
+} from "@/lib/clients";
 import {
   attachSessionCookie,
   buildVersionedNamespace,
@@ -13,11 +18,11 @@ import type { IngestResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-const EMBED_CONCURRENCY = 5;
 const UPSERT_BATCH_SIZE = 50;
-const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4 MB Vercel serverless limit guard
-const MAX_TEXT_CHARS = 80_000; // ~40 chunks max to prevent serverless timeout
+const MAX_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit (note: Vercel free tier edge limit is 4.5 MB)
+const MAX_TEXT_CHARS = 5_000_000; // ~1,000,000 words
 
 const IMAGE_MIME_MAP: Record<string, string> = {
   ".png": "image/png",
@@ -42,6 +47,9 @@ const SUPPORTED_EXTENSIONS = new Set([
 type ErrorCode =
   | "INVALID_FILE_SIGNATURE"
   | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMIT_EXCEEDED"
+  | "DAILY_QUOTA_EXCEEDED"
+  | "PINECONE_TIMEOUT"
   | "INVALID_INPUT"
   | "INGEST_FAILED";
 
@@ -105,7 +113,6 @@ async function extractImageTextWithGemini(
   buffer: Buffer,
   mimeType: string
 ): Promise<string> {
-  const genAI = getGeminiClient();
   const base64 = buffer.toString("base64");
   const prompt =
     "Transcribe all visible text, headings, numbers, and Markdown tables from this image verbatim without adding commentary.";
@@ -115,17 +122,19 @@ async function extractImageTextWithGemini(
 
   for (const modelName of models) {
     try {
-      const model = genAI.getGenerativeModel({ model: modelName });
-      const result = await model.generateContent([
-        prompt,
-        {
-          inlineData: {
-            data: base64,
-            mimeType,
+      return await withGeminiKeyRotation(async (genAI) => {
+        const model = genAI.getGenerativeModel({ model: modelName });
+        const result = await model.generateContent([
+          prompt,
+          {
+            inlineData: {
+              data: base64,
+              mimeType,
+            },
           },
-        },
-      ]);
-      return result.response.text().trim();
+        ]);
+        return result.response.text().trim();
+      });
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message.toLowerCase() : "";
@@ -285,6 +294,8 @@ export async function POST(req: NextRequest) {
     let text = "";
     let title = "Untitled Document";
     let source = "pasted-text.txt";
+    let appendMode = false;
+    let chunkOffset = 0;
 
     const contentType = req.headers.get("content-type") ?? "";
 
@@ -323,10 +334,16 @@ export async function POST(req: NextRequest) {
         text?: string;
         title?: string;
         source?: string;
+        append?: boolean;
+        chunkOffset?: number;
       };
       text = body.text ?? "";
       if (body.title?.trim()) title = body.title.trim();
       if (body.source?.trim()) source = body.source.trim();
+      appendMode = body.append === true;
+      if (typeof body.chunkOffset === "number" && body.chunkOffset > 0) {
+        chunkOffset = Math.floor(body.chunkOffset);
+      }
     }
 
     if (!text.trim()) {
@@ -350,7 +367,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const chunks = chunkDocument({ text, source, title });
+    const rawChunks = chunkDocument({ text, source, title });
+    const chunks =
+      chunkOffset > 0
+        ? rawChunks.map((c) => ({
+            ...c,
+            chunkIndex: c.chunkIndex + chunkOffset,
+            id: `chunk-${c.chunkIndex + chunkOffset}`,
+          }))
+        : rawChunks;
 
     if (chunks.length === 0) {
       return NextResponse.json(
@@ -362,49 +387,33 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Atomic Staged Indexing: write to a new versioned namespace before cleaning up old data
+    // Atomic Staged Indexing on batch 0; append to active versioned namespace on subsequent batches
     const previousNamespace =
-      !session.isEval && session.version !== "0" ? session.namespace : null;
-    const nextVersion = session.isEval ? session.version : `v${Date.now()}`;
-    const targetNamespace = session.isEval
-      ? session.namespace
-      : buildVersionedNamespace(session.sessionId, nextVersion);
+      !appendMode && !session.isEval && session.version !== "0"
+        ? session.namespace
+        : null;
+    const nextVersion =
+      appendMode || session.isEval ? session.version : `v${Date.now()}`;
+    const targetNamespace =
+      appendMode || session.isEval
+        ? session.namespace
+        : buildVersionedNamespace(session.sessionId, nextVersion);
 
-    // Embed chunks in bounded parallel batches
-    const vectors: {
-      id: string;
-      values: number[];
+    // Embed all chunks in 1-2 batched Gemini batchEmbedContents calls
+    const embeddings = await batchEmbedTexts768(chunks.map((c) => c.text));
+    const vectors = chunks.map((chunk, idx) => ({
+      id: `${targetNamespace}-${chunk.id}`,
+      values: embeddings[idx],
       metadata: {
-        source: string;
-        title: string;
-        section: string;
-        sections: string[];
-        position: string;
-        chunkIndex: number;
-        text: string;
-      };
-    }[] = [];
-
-    for (let i = 0; i < chunks.length; i += EMBED_CONCURRENCY) {
-      const batch = chunks.slice(i, i + EMBED_CONCURRENCY);
-      const embeddings = await Promise.all(batch.map((c) => embedText768(c.text)));
-
-      batch.forEach((chunk, idx) => {
-        vectors.push({
-          id: `${targetNamespace}-${chunk.id}`,
-          values: embeddings[idx],
-          metadata: {
-            source: chunk.source,
-            title: chunk.title,
-            section: chunk.section,
-            sections: chunk.sections,
-            position: chunk.position,
-            chunkIndex: chunk.chunkIndex,
-            text: chunk.text,
-          },
-        });
-      });
-    }
+        source: chunk.source,
+        title: chunk.title,
+        section: chunk.section,
+        sections: chunk.sections,
+        position: chunk.position,
+        chunkIndex: chunk.chunkIndex,
+        text: chunk.text,
+      },
+    }));
 
     const index = getPineconeIndex();
     const nsIndex = index.namespace(targetNamespace);
@@ -412,7 +421,7 @@ export async function POST(req: NextRequest) {
     let upsertedCount = 0;
     for (let i = 0; i < vectors.length; i += UPSERT_BATCH_SIZE) {
       const batch = vectors.slice(i, i + UPSERT_BATCH_SIZE);
-      await nsIndex.upsert(batch);
+      await withTransientRetry(() => nsIndex.upsert(batch));
       upsertedCount += batch.length;
     }
 
@@ -440,7 +449,7 @@ export async function POST(req: NextRequest) {
     };
 
     const res = NextResponse.json(payload);
-    if (!session.isEval) {
+    if (!appendMode && !session.isEval) {
       const newCookie = createSignedSessionCookie(session.sessionId, nextVersion);
       return attachSessionCookie(res, newCookie);
     }
@@ -453,6 +462,41 @@ export async function POST(req: NextRequest) {
       );
     }
     console.error("[ingest] Unhandled error:", error);
+    const errMsg = error instanceof Error ? error.message.toLowerCase() : "";
+    if (errMsg.includes("429") || errMsg.includes("quota") || errMsg.includes("too many requests")) {
+      const isDailyQuota =
+        errMsg.includes("requestsperday") ||
+        errMsg.includes("requests per day") ||
+        errMsg.includes("perday");
+      if (isDailyQuota) {
+        return NextResponse.json(
+          {
+            error:
+              "Gemini Embedding Free-Tier daily quota exceeded (1,000 requests/day limit). Wait for the daily reset or switch to a fresh GEMINI_API_KEY in .env.local.",
+            code: "DAILY_QUOTA_EXCEEDED",
+          },
+          { status: 429 }
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            "Gemini Embedding Free-Tier per-minute quota exceeded (30,000 tokens/minute limit). Wait ~60 seconds before retrying.",
+          code: "RATE_LIMIT_EXCEEDED",
+        },
+        { status: 429 }
+      );
+    }
+    if (errMsg.includes("timeout") || errMsg.includes("failed to reach pinecone")) {
+      return NextResponse.json(
+        {
+          error:
+            "Pinecone connection timed out while storing vectors. Please retry this batch.",
+          code: "PINECONE_TIMEOUT",
+        },
+        { status: 504 }
+      );
+    }
     return NextResponse.json(
       {
         error: "Document ingestion failed due to a server error.",

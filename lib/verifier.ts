@@ -2,7 +2,14 @@ import type {
   ClaimVerification,
   EvidenceIntegrity,
   RerankedChunk,
+  VerifierPassage,
 } from "./types";
+
+export type VerifiablePassage = RerankedChunk | VerifierPassage;
+
+function getPassageText(passage: VerifiablePassage): string {
+  return "text" in passage ? passage.text : passage.metadata.text;
+}
 
 /**
  * Normalizes whitespace, punctuation, and casing for deterministic quote matching.
@@ -42,26 +49,27 @@ export interface AuditedClaimResult {
 
 /**
  * Deterministically validates a single claim's citationIndex and evidenceQuote
- * against the Top-3 reranked passages, downgrading ungrounded claims.
+ * against either expanded VerifierPassage[] windows or legacy RerankedChunk[]
+ * passages, downgrading ungrounded claims.
  */
 export function verifyClaimIntegrity(
   claim: ClaimVerification,
-  topChunks: RerankedChunk[]
+  passages: VerifiablePassage[]
 ): AuditedClaimResult {
   const citationValid =
     typeof claim.citationIndex === "number" &&
     Number.isInteger(claim.citationIndex) &&
     claim.citationIndex >= 1 &&
-    claim.citationIndex <= topChunks.length;
+    claim.citationIndex <= passages.length;
 
-  const citedChunk = citationValid
-    ? topChunks[claim.citationIndex! - 1]
+  const citedPassage = citationValid
+    ? passages.find((p) => p.citationIndex === claim.citationIndex) ??
+      passages[claim.citationIndex! - 1]
     : undefined;
 
+  const citedText = citedPassage ? getPassageText(citedPassage) : "";
   const normalizedQuote = normalizeForMatch(claim.evidenceQuote ?? "");
-  const normalizedChunk = citedChunk
-    ? normalizeForMatch(citedChunk.metadata.text)
-    : "";
+  const normalizedChunk = citedText ? normalizeForMatch(citedText) : "";
 
   const quoteMatched = Boolean(
     citationValid &&
@@ -72,10 +80,10 @@ export function verifyClaimIntegrity(
   let enforcedVerdict: ClaimVerification["verdict"] = claim.verdict;
 
   if (!citationValid || !quoteMatched) {
-    if (citationValid && citedChunk) {
+    if (citationValid && citedPassage) {
       const overlap = computeTokenOverlapRatio(
         claim.evidenceQuote || claim.statement,
-        citedChunk.metadata.text
+        citedText
       );
       enforcedVerdict = overlap >= 0.6 ? "partial" : "unsupported";
     } else {
@@ -101,7 +109,7 @@ export function verifyClaimIntegrity(
  */
 export function auditClaims(
   claims: ClaimVerification[],
-  topChunks: RerankedChunk[]
+  passages: VerifiablePassage[]
 ): {
   verifiedClaims: ClaimVerification[];
   evidenceIntegrity: EvidenceIntegrity;
@@ -111,7 +119,7 @@ export function auditClaims(
   let supportedCount = 0;
 
   const verifiedClaims = claims.map((rawClaim) => {
-    const audited = verifyClaimIntegrity(rawClaim, topChunks);
+    const audited = verifyClaimIntegrity(rawClaim, passages);
     if (audited.citationValid) citationsValidCount += 1;
     if (audited.quoteMatched) quotesMatchedCount += 1;
     if (audited.claim.verdict === "supported") supportedCount += 1;
